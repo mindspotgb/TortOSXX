@@ -1,0 +1,25 @@
+GB, GBC e GBA: modo de tela Aspect. NGP e NGPC: Integer. Filtro: Off.
+Cada arquivo tem o nome do sistema (GB.png, GBA.png...). Apague um arquivo
+para jogar aquele sistema sem moldura.
+
+GB, GBC and GBA: Aspect screen mode. NGP and NGPC: Integer. Filter: Off.
+Each file is named after its system (GB.png, GBA.png...). Delete a file to
+play that system without a bezel.
+
+Telas 720x480 (RG34XX, RG34XX SP, RG SP): estas molduras são de 640x480 e
+não aparecem nelas. Uma moldura feita para a tela vai com o tamanho no
+nome: GB-720x480.png, GBA-720x480.png...
+
+720x480 screens (RG34XX, RG34XX SP, RG SP): these bezels are 640x480 and
+are not shown there. A bezel made for the screen has its size in the
+name: GB-720x480.png, GBA-720x480.png...
+
+RG CubeXX (720x720): os arquivos -720x720.png são dela. GB, GBC, GBA e
+GG: modo Aspect. NGP e NGPC: Integer. Filtro: Off. São os overlays
+720x720 de mugwomp93 e 1playerinsertcoin
+(github.com/mugwomp93/720x720_overlays).
+
+RG CubeXX (720x720): the -720x720.png files are for it. GB, GBC, GBA and
+GG: Aspect mode. NGP and NGPC: Integer. Filter: Off. They are mugwomp93's
+and 1playerinsertcoin's 720x720 overlays
+(github.com/mugwomp93/720x720_overlays).

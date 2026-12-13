@@ -25,6 +25,8 @@
 #ifdef __linux__
 #include <sys/ioctl.h>
 #include <linux/rtc.h>
+
+int tortos_screen_w = 1024, tortos_screen_h = 768;
 #endif
 
 /* Hold-to-repeat. Short delay and a quick rate: this is a shelf you sweep

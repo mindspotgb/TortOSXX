@@ -5,7 +5,7 @@
  * same reason: an engine that does one thing, with the policy in the launcher.
  * This half decodes, plays, seeks and says where it is. It knows files and
  * transport and nothing else: not what an album is, not what a book is, not
- * what should play next. Those are tortos.elf's, because that is where the
+ * what should play next. Those are tortosxx.elf's, because that is where the
  * screen and the frame loop are.
  *
  * Separate from the launcher so that music survives the launcher restarting,
@@ -275,6 +275,7 @@ static void handle(const qcmd *q)
 		 * thrown away, so resuming from the decoder's position would skip
 		 * the 200 ms that never played - a word, in an audiobook. */
 		pcm_drop();
+		pcm_close();   /* H700: no dmix, the game needs the PCM */
 		S.state = ST_PAUSED;
 		S.ev_state = 1;
 		wake();
@@ -315,6 +316,14 @@ static void handle(const qcmd *q)
 			wake();
 			break;
 		}
+		if (S.state != ST_PLAYING) {
+			snprintf(g_dev, sizeof g_dev, "%s", q->dev);
+			pcm_close();
+			snprintf(S.sink, sizeof S.sink, "%s", g_dev);
+			S.ev_sink = 1;
+			wake();
+			break;
+		}
 		clock_gettime(CLOCK_MONOTONIC, &t0);
 		snprintf(g_dev, sizeof g_dev, "%s", q->dev);
 		for (i = 0; i < tries; i++) {
@@ -351,6 +360,7 @@ static void handle(const qcmd *q)
 	}
 	case C_STOP:
 		pcm_drop();
+		pcm_close();
 		dec_close(g_dec);
 		g_dec = NULL;
 		S.state = ST_STOPPED;
@@ -365,7 +375,7 @@ static void *player(void *arg)
 	static int16_t buf[CHUNK * DEC_CHANNELS];
 
 	(void)arg;
-	if (!pcm_open(g_dev)) say("%s", pcm_error());
+	/* Opened lazily, just before the first write (no dmix on this device). */
 	pthread_mutex_lock(&S.mu);
 	while (!g_quit) {
 		int n;
@@ -386,6 +396,13 @@ static void *player(void *arg)
 		/* Decode and write WITHOUT the lock: the write blocks for as long as
 		 * the device takes to drain, and a command arriving meanwhile must
 		 * not wait behind it. */
+		if (!pcm_is_open() && !pcm_open(g_dev)) {
+			/* Busy: the game still has it. Try again shortly. */
+			pthread_mutex_unlock(&S.mu);
+			usleep(200000);
+			pthread_mutex_lock(&S.mu);
+			continue;
+		}
 		pthread_mutex_unlock(&S.mu);
 		n = dec_read(g_dec, buf, CHUNK);
 		if (n > 0) mix_channels(buf, n);
@@ -420,6 +437,7 @@ static void *player(void *arg)
 			 * launcher hears END and decides what comes next. */
 			dec_close(g_dec);
 			g_dec = NULL;
+			pcm_close();
 			S.state = ST_STOPPED;
 			S.ev_end = S.ev_state = 1;
 			wake();

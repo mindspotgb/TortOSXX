@@ -1,0 +1,136 @@
+TortOSXX para os portáteis Anbernic H700
+========================================
+
+Jogos, música e audiolivros num sistema simples e rápido.
+
+
+O QUE VOCÊ PRECISA
+------------------
+- Um portátil Anbernic com processador H700 que rode o BaseOS (veja a
+  lista em MODELOS, mais abaixo).
+- Um cartão microSD (16 GB ou mais).
+- Um computador com leitor de cartão.
+- O BaseOS 1.5.5, na imagem do seu modelo (cada modelo tem a sua):
+  https://github.com/pvaibhav/BaseOS/releases
+
+
+INSTALAÇÃO (uma vez só)
+-----------------------
+1. Grave no cartão a imagem do BaseOS 1.5.5 do seu modelo, seguindo as
+   instruções da página do BaseOS (o balenaEtcher funciona bem). Isso
+   apaga tudo o que estiver no cartão.
+
+2. Coloque o cartão no aparelho, ligue e espere a tela do BaseOS aparecer.
+   Depois desligue (segure POWER).
+
+3. Coloque o cartão de volta no computador. Abra a unidade chamada BASEOS.
+
+4. Copie para dentro dela TODO o conteúdo deste zip, do jeito que está: as
+   pastas TortOS, System, Roms, Bios, Saves, Music, Audiobooks e Licenses.
+   Se o Windows perguntar se quer substituir arquivos, diga que sim.
+
+5. Copie os seus jogos para a pasta do sistema certo dentro de Roms.
+   Exemplos:
+       Roms\SNES\Super Mario World.sfc
+       Roms\Game Boy Advance\Pokemon Emerald.gba
+   Pode deixar os jogos em .zip. Música vai em Music e audiolivros em
+   Audiobooks.
+
+6. Ejete o cartão com segurança, coloque no aparelho e ligue.
+
+Na primeira vez, o TortOS ajusta três coisas no BaseOS (leva poucos
+segundos):
+- o cartão passa a aparecer no Windows no modo USB;
+- um toque curto no POWER liga o aparelho;
+- a tela de abertura mostra o logo do TortOS.
+Na próxima vez que ligar, tudo isso já está valendo.
+
+
+BOTÕES
+------
+  A ............ abrir um sistema / começar um jogo
+  B ............ voltar
+  Y ............ favoritar o jogo
+  X ............ informações do jogo
+  MENU ......... menu do TortOS (na lista de sistemas) ou menu do jogo
+                 (durante o jogo: salvar, carregar, tela, sair...)
+  MENU + R1 .... avanço rápido no jogo (2x, 3x, 4x e volta ao normal)
+  SELECT ....... Muse, o player de música
+  START ........ Lore, o player de audiolivros
+  POWER ........ desliga. No meio de um jogo, o jogo é salvo antes. Ao
+                 ligar de novo, você volta exatamente de onde parou.
+  MENU + Volume  brilho
+  Volume ....... volume
+
+
+PASSAR JOGOS PELO CABO USB (sem tirar o cartão)
+-----------------------------------------------
+1. Ligue o cabo no computador.
+2. Aperte MENU na lista de sistemas e escolha Tools > "USB Drive Mode".
+3. O cartão aparece no computador. Copie os arquivos.
+4. Ejete o cartão no computador e dê um toque curto no POWER para
+   desligar.
+
+
+PERGUNTAS COMUNS
+----------------
+- O jogo não aparece: confira se ele está na pasta certa dentro de Roms.
+- Jogos de TurboGrafx-CD pedem o arquivo syscard3.pce na pasta Bios.
+- Capas dos jogos: conecte o Wi-Fi (menu do TortOS > Wi-Fi) e use
+  "Box Art".
+- Conquistas (RetroAchievements): menu do TortOS > Achievements.
+- Para jogar sem moldura no Game Boy, apague o arquivo da pasta
+  TortOS\bezels.
+- TV (HDMI): nos modelos com saída HDMI, ligar uma TV leva a imagem e o
+  som para ela, e tirar o cabo traz de volta. Isso ainda não foi testado
+  numa TV de verdade.
+- Atualizações: a partir da 2.5.0, uma versão nova aparece no menu do
+  TortOS > Tools > System Update quando o Wi-Fi está ligado. Vindo da
+  2.4.0 ou anterior, atualize à mão desta vez: copie este zip por cima do
+  cartão, como no passo 4. Modelos sem Wi-Fi atualizam sempre assim.
+
+
+MODELOS
+-------
+O BaseOS tem uma imagem para cada modelo: grave a do seu aparelho. O
+TortOSXX suporta estes modelos e descobre sozinho qual é o aparelho, pelo
+que o BaseOS informa:
+
+  RG35XX H, RG35XX Plus / 2024, RG35XX Pro, RG35XX SP, RG40XX H,
+  RG40XX V, RG34XX, RG34XX SP, RG SP, RG CubeXX e RG28XX.
+
+Até agora o pacote foi testado de verdade só no RG35XX H. Nos outros
+modelos ele foi preparado a partir das especificações de cada um, mas
+ainda não foi conferido num aparelho. Se algo não funcionar no seu,
+abra um relato na página do projeto dizendo o modelo.
+
+O que muda de um modelo para outro:
+- Telas 720x480 (RG34XX, RG34XX SP, RG SP) e 720x720 (RG CubeXX): os
+  menus do TortOS ocupam a tela inteira. Os jogos mantêm a proporção
+  certa, com faixas pretas onde sobrar. As molduras dos jogos só aparecem
+  se houver uma feita para aquela tela (por exemplo
+  TortOS\bezels\GB-720x480.png). A RG CubeXX já vem com molduras para
+  GB, GBC, GBA, GG, NGP e NGPC (veja TortOS\bezels\LEIA-ME.txt).
+- O analógico funciona como direcional nos modelos que têm analógico.
+- Nos modelos de tampa (RG35XX SP, RG34XX SP, RG SP), fechar a tampa faz
+  o mesmo que o POWER: salva o jogo e desliga.
+- RG28XX: não tem Wi-Fi nem Bluetooth, então Wi-Fi, Bluetooth, Box Art e
+  Achievements não aparecem no menu.
+- Os saves e configurações ficam no mesmo lugar em todos os modelos.
+
+
+VOLTAR O BASEOS AO ORIGINAL
+---------------------------
+Crie um arquivo vazio chamado UNDO dentro da pasta TortOS\baseos e ligue o
+aparelho. O BaseOS volta como era (botão POWER, modo USB e logo). Os jogos
+e os saves continuam onde estão.
+
+
+AVISOS
+------
+- Nenhum jogo vem junto. Use os seus.
+- Este pacote é gratuito e NÃO PODE SER VENDIDO, nem vir num aparelho
+  vendido: alguns emuladores (Snes9x e Genesis Plus GX) só permitem uso
+  não comercial. As licenças estão na pasta Licenses.
+- O TortOSXX é uma adaptação não oficial do TortOS, de Eric Reinsmidt.
+  Código e novidades: https://github.com/mindspotgb/TortOSXX

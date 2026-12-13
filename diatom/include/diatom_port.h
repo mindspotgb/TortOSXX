@@ -46,7 +46,12 @@ typedef enum {
  * cannot be asked to present before it has been told how. */
 typedef enum {
 	DIATOM_FILTER_NEAREST,
-	DIATOM_FILTER_SHARP
+	DIATOM_FILTER_SHARP,
+	/* Nearest sampling plus a shade over each source pixel's edges. */
+	DIATOM_FILTER_SCANLINES,
+	DIATOM_FILTER_LCD,
+	DIATOM_FILTER_DOTS,
+	DIATOM_FILTER_COUNT
 } diatom_filter;
 
 typedef struct { int x, y, w, h; } diatom_rect;
@@ -117,6 +122,8 @@ void diatom_port_present(const void *src, int w, int h, size_t pitch,
  * refused rather than clipped: something drawn half off the screen is a bug
  * that looks like a design choice. */
 void diatom_port_overlay(const uint8_t *bgra, int w, int h, unsigned ms);
+/* A full-panel frame drawn around the picture (DTOV file, BGRA), or NULL for none. */
+bool diatom_port_bezel(const char *dtov_path);
 
 /* Stop presenting, without tearing down. Returns when nothing is pending and
  * nothing is in flight, so a SECOND presenter may take the display safely.

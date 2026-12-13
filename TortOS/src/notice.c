@@ -2,6 +2,7 @@
 /* See notice.h for why the launcher draws this and Diatom shows it. */
 #include <SDL.h>
 #include <SDL_ttf.h>
+#include <SDL_image.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -62,8 +63,15 @@ static void draw_text(uint8_t *out, int ow, int oh, TTF_Font *f,
 	SDL_FreeSurface(t);
 }
 
+/* An icon (achievement badge) for the next notice only. */
+static char g_icon[512];
+void notice_set_icon(const char *png) { snprintf(g_icon, sizeof g_icon, "%s", png ? png : ""); }
+
 uint8_t *notice_pixels(const char *heading, const char *body, int *wp, int *hp)
 {
+	SDL_Surface *icon = NULL;
+	int isz = 0;
+
 	/* The NAME is the line worth reading, so it gets the larger face and the
 	 * brighter ink; "Achievement unlocked" is context and sits above it,
 	 * smaller and dimmer. These were the other way round in the first
@@ -120,6 +128,15 @@ uint8_t *notice_pixels(const char *heading, const char *body, int *wp, int *hp)
 	w += padx * 2;
 	h = ui_font_line(UI_F_MENU) + gap + ui_font_line(UI_F_LABEL) + pady * 2
 	    + TTF_FontDescent(fb) / 3;
+	if (g_icon[0]) {
+		SDL_Surface *raw = IMG_Load(g_icon);
+		if (raw) {
+			icon = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ARGB8888, 0);
+			SDL_FreeSurface(raw);
+		}
+		g_icon[0] = '\0';
+		if (icon) { isz = h - pady * 2; w += isz + padx; }
+	}
 	if (w > NOTICE_MAX_W) w = NOTICE_MAX_W;
 	if (h > NOTICE_MAX_H) h = NOTICE_MAX_H;
 	if (w <= 0 || h <= 0) return NULL;
@@ -156,11 +173,27 @@ uint8_t *notice_pixels(const char *heading, const char *body, int *wp, int *hp)
 	 * line, so the shorter one sat against the left edge with a gap after it -
 	 * which reads as text that failed to fill rather than as a caption. It is
 	 * also what menu_draw does with a heading, so the two agree. */
+	if (icon) {
+		/* The badge, nearest-scaled into a square at the left. */
+		int ix0 = padx, iy0 = pady;
+		for (y = 0; y < isz; y++) {
+			const uint8_t *row = (const uint8_t *)icon->pixels + (size_t)(y * icon->h / isz) * icon->pitch;
+			for (x = 0; x < isz; x++) {
+				const uint8_t *sp = row + (x * icon->w / isz) * 4;
+				if (iy0 + y < h && ix0 + x < w)
+					blend(px + ((size_t)(iy0 + y) * w + ix0 + x) * 4, sp[0], sp[1], sp[2], sp[3]);
+			}
+		}
+		SDL_FreeSurface(icon);
+	}
+	{
+	int tx0 = isz ? padx + isz : 0, tw = w - tx0;
 	draw_text(px, w, h, fh, heading,
-	          (w - ui_text_width(fh, heading)) / 2, pady, DIM);
+	          tx0 + (tw - ui_text_width(fh, heading)) / 2, pady, DIM);
 	draw_text(px, w, h, fb, body,
-	          (w - ui_text_width(fb, body)) / 2,
+	          tx0 + (tw - ui_text_width(fb, body)) / 2,
 	          pady + ui_font_line(UI_F_MENU) + gap, WHITE);
+	}
 
 	*wp = w;
 	*hp = h;
@@ -175,6 +208,35 @@ bool notice_render(const char *heading, const char *body, const char *path)
 	unsigned char hdr[8];
 
 	if (!px) return false;
+#ifdef TORTOS_NOTICE_SCALE
+	/* Diatom composites in panel pixels, not the launcher's 1024x768: scale
+	 * the notice down (box filter, per mille) or it lands ~1.6x too big.
+	 * TORTOS_NOTICE_SCALE is for a 640-wide panel under a 1024-wide launcher;
+	 * other pairs keep the notice the same share of the panel, and it never
+	 * comes out wider than the panel, which Diatom would refuse. */
+	{
+		int pw = 640, ph = 480, scale;
+
+		plat_screen_size(&pw, &ph);
+		scale = (int)((long)TORTOS_NOTICE_SCALE * pw * 1024 / (640L * TORTOS_SCREEN_W));
+		if (w * scale / 1000 > pw) scale = pw * 1000 / w;
+		int nw = w * scale / 1000, nh = h * scale / 1000;
+		uint8_t *np = nw > 0 && nh > 0 ? calloc((size_t)nw * nh, 4) : NULL;
+		if (np) {
+			for (int y = 0; y < nh; y++) for (int x = 0; x < nw; x++) {
+				int x0 = x * w / nw, x1 = (x + 1) * w / nw, y0 = y * h / nh, y1 = (y + 1) * h / nh;
+				unsigned acc[4] = {0}, c = 0;
+				if (x1 <= x0) x1 = x0 + 1;
+				if (y1 <= y0) y1 = y0 + 1;
+				for (int yy = y0; yy < y1 && yy < h; yy++)
+					for (int xx = x0; xx < x1 && xx < w; xx++, c++)
+						for (int k = 0; k < 4; k++) acc[k] += px[((size_t)yy * w + xx) * 4 + k];
+				for (int k = 0; k < 4; k++) np[((size_t)y * nw + x) * 4 + k] = (uint8_t)(acc[k] / (c ? c : 1));
+			}
+			free(px); px = np; w = nw; h = nh;
+		}
+	}
+#endif
 	f = fopen(path, "wb");
 	if (!f) { free(px); return false; }
 	memcpy(hdr, "DTOV", 4);

@@ -243,7 +243,7 @@ Open **MENU > Over The Hare** (**Down To The Wire** over the USB cable), open it
 
 TortOS is C and SDL2. Games run in [diatom](https://github.com/ericreinsmidt/diatom), a small libretro frontend built for this device that starts once at boot and stays running.
 
-- [Building](docs/building.md): the toolchain, the card, the checks, and deploying to a device
+- Building: this port is built with the scripts in [`build/`](../build), see the top-level README
 
 ## License
 

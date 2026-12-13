@@ -1,0 +1,96 @@
+SDL 2.30.9's vivante video driver, taught to run on the H700's Mali-G31 over
+fbdev: no fb* API there, so EGL_DEFAULT_DISPLAY and a struct fbdev_window
+sized from /dev/fb0. Applied by build-sdl2m.sh with patch -p1.
+
+--- a/src/video/vivante/SDL_vivantevideo.c
++++ b/src/video/vivante/SDL_vivantevideo.c
+@@ -38,6 +38,11 @@
+ #include "SDL_vivanteplatform.h"
+ #include "SDL_vivanteopengles.h"
+ #include "SDL_vivantevulkan.h"
++#include <fcntl.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <linux/fb.h>
++struct mali_fbdev_window { unsigned short width, height; };
+ 
+ static void VIVANTE_Destroy(SDL_VideoDevice *device)
+ {
+@@ -144,9 +149,13 @@
+ 
+     vdkGetDisplayInfo(data->native_display, &current_mode.w, &current_mode.h, &pixels, &pitch, &bpp);
+ #else
++    if (videodata->mali) {
++        data->native_display = (EGLNativeDisplayType)0; /* EGL_DEFAULT_DISPLAY */
++        current_mode.w = videodata->mali_w; current_mode.h = videodata->mali_h; bpp = videodata->mali_bpp;
++    } else {
+     data->native_display = videodata->fbGetDisplayByIndex(0);
+-
+     videodata->fbGetDisplayInfo(data->native_display, &current_mode.w, &current_mode.h, &pixels, &pitch, &bpp);
++    }
+ #endif /* SDL_VIDEO_DRIVER_VIVANTE_VDK */
+ 
+     switch (bpp) {
+@@ -187,6 +196,19 @@
+             return -1;
+         }
+     }
++    if (!SDL_LoadFunction(videodata->egl_handle, "fbGetDisplayByIndex")) {
++        struct fb_var_screeninfo v;
++        int fd = open("/dev/fb0", O_RDWR);
++        SDL_ClearError();
++        if (fd < 0 || ioctl(fd, FBIOGET_VSCREENINFO, &v) != 0) {
++            if (fd >= 0) close(fd);
++            return SDL_SetError("mali: no /dev/fb0");
++        }
++        close(fd);
++        videodata->mali = 1;
++        videodata->mali_w = (int)v.xres; videodata->mali_h = (int)v.yres; videodata->mali_bpp = (int)v.bits_per_pixel;
++        goto platform;
++    }
+ #define LOAD_FUNC(NAME)                                               \
+     videodata->NAME = SDL_LoadFunction(videodata->egl_handle, #NAME); \
+     if (!videodata->NAME)                                             \
+@@ -203,6 +225,9 @@
+     LOAD_FUNC(fbDestroyWindow);
+ #endif
+ 
++#ifndef SDL_VIDEO_DRIVER_VIVANTE_VDK
++platform:
++#endif
+     if (VIVANTE_SetupPlatform(_this) < 0) {
+         return -1;
+     }
+@@ -276,6 +301,13 @@
+ #ifdef SDL_VIDEO_DRIVER_VIVANTE_VDK
+     data->native_window = vdkCreateWindow(displaydata->native_display, window->x, window->y, window->w, window->h);
+ #else
++    if (videodata->mali) {
++        struct mali_fbdev_window *w = SDL_calloc(1, sizeof *w);
++        if (!w) return SDL_OutOfMemory();
++        w->width = (unsigned short)videodata->mali_w; w->height = (unsigned short)videodata->mali_h;
++        window->x = 0; window->y = 0; window->w = videodata->mali_w; window->h = videodata->mali_h;
++        data->native_window = (EGLNativeWindowType)w;
++    } else
+     data->native_window = videodata->fbCreateWindow(displaydata->native_display, window->x, window->y, window->w, window->h);
+ #endif
+     if (!data->native_window) {
+@@ -314,6 +346,7 @@
+ #ifdef SDL_VIDEO_DRIVER_VIVANTE_VDK
+             vdkDestroyWindow(data->native_window);
+ #else
++            if (videodata->mali) SDL_free((void *)data->native_window); else
+             videodata->fbDestroyWindow(data->native_window);
+ #endif
+         }
+--- a/src/video/vivante/SDL_vivantevideo.h
++++ b/src/video/vivante/SDL_vivantevideo.h
+@@ -49,6 +49,8 @@
+     void(EGLAPIENTRY *fbGetWindowInfo)(EGLNativeWindowType Window, int *X, int *Y, int *Width, int *Height, int *BitsPerPixel, unsigned int *Offset);
+     void(EGLAPIENTRY *fbDestroyWindow)(EGLNativeWindowType Window);
+ #endif
++    int mali; /* Mali fbdev: no fb* API, EGL_DEFAULT_DISPLAY + struct fbdev_window */
++    int mali_w, mali_h, mali_bpp;
+ } SDL_VideoData;
+ 
+ typedef struct SDL_DisplayData

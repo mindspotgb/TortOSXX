@@ -17,7 +17,9 @@
 
 #define BLUETOOTHCTL "/usr/bin/bluetoothctl"
 #define BONDS        "/var/lib/bluetooth"   /* bluetoothd's own default */
+#ifndef BT_SCRIPT
 #define BT_SCRIPT    "/etc/init.d/bluetooth"
+#endif
 
 /* AA:BB:CC:DD:EE:FF and nothing else. Everything that reaches bluetoothctl as
  * an argument goes through this first: a name can be arbitrary, an address

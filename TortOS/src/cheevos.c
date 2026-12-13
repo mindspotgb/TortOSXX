@@ -81,6 +81,8 @@ static void parse_meta(char *line)
 		snprintf(c->title, sizeof c->title, "%s", f);
 	if ((f = strtok_r(NULL, "\t", &save)))
 		snprintf(c->desc, sizeof c->desc, "%s", f);
+	if ((f = strtok_r(NULL, "\t", &save)))
+		snprintf(c->badge, sizeof c->badge, "%s", f);
 
 	c->earned = is_earned(g_game, c->id);
 	g_n++;

@@ -40,6 +40,7 @@ typedef struct {
 	bool earned_now;   /* during it, so the menu can say what just happened */
 	char title[CHV_TITLE];
 	char desc[CHV_DESC];
+	char badge[16];    /* RetroAchievements BadgeName, for the notice icon */
 } cheevo;
 
 /* Roms/<folder>/.cheevos/<name>.set */

@@ -18,16 +18,57 @@ void sys_menu_auto_off_label(int seconds, char *out, size_t n)
  * cannot be used teaches nobody why. */
 #define NEEDS_WIFI(on) ((on) ? NULL : "needs Wi-Fi")
 
+int g_pm_group;
+
+static int pm_group_of(int r)
+{
+	switch (r) {
+	case PM_AUDIO: case PM_CHANNELS:                          return 1;
+	case PM_THEME: case PM_DIR:                               return 2;
+	case PM_SCRAPE: case PM_ACHIEVEMENTS: case PM_SS:
+	case PM_XFER: case PM_UPDATE: case PM_USB: case PM_STATS: return 3;
+	case PM_WIFI: case PM_BT: case PM_CLOCK: case PM_SLEEP:
+	case PM_CONTROLS: case PM_ABOUT:                          return 4;
+	default:                                                  return 0;
+	}
+}
+
+static int tortos_rows_all(const sys_ui *u, pm_row *out);
+
 int sys_menu_tortos_rows(const sys_ui *u, pm_row *out)
+{
+	pm_row all[PM_ROWS];
+	int n = 0, k, m;
+
+	if (g_pm_group == 0) {
+		for (k = PM_G_AUDIO; k <= PM_G_SYSTEM; k++) out[n++] = (pm_row)k;
+		return n;
+	}
+	m = tortos_rows_all(u, all);
+	for (k = 0; k < m; k++)
+		if (pm_group_of(all[k]) == g_pm_group) out[n++] = all[k];
+	return n;
+}
+
+static int tortos_rows_all(const sys_ui *u, pm_row *out)
 {
 	int n = 0, r;
 
-	/* An update waiting is the first thing the menu says. A device with no
-	 * radio can't download one, so it has no row at all: it updates through
-	 * TortOS Installer, as before. */
+	/* System Update only when there is one to install, first in its group.
+	 * A device with no radio can't download one, so it has no row at all:
+	 * it is updated by copying the new zip onto the card. */
+#ifndef TORTOS_NO_UPDATE
 	if (u->update_waiting && !u->no_wifi) out[n++] = PM_UPDATE;
-	for (r = 0; r < PM_ROWS; r++) {
-		if (r == PM_UPDATE && (u->no_wifi || u->update_waiting)) continue;
+#endif
+	for (r = 0; r < PM_G_AUDIO; r++) {
+		if (r == PM_UPDATE) continue;
+		/* USB Drive Mode is a row of its own, beside System Update. */
+#ifndef TORTOS_USB_MODE
+		if (r == PM_USB) continue;
+#endif
+		/* No ScreenScraper sign-in on this port: box art comes from
+		 * libretro's lists and GitHub. */
+		if (r == PM_SS) continue;
 		/* Everything that needs the network, including both sign-ins: an
 		 * account nobody can reach is a row that can only fail. Audio Output
 		 * stays, since a cable and the speaker are still two places. */
@@ -211,7 +252,7 @@ int sys_menu_build(const sys_ui *u, menu_row *out, menu_bufs *b,
 	 * is what sleep would have been for. */
 	sys_menu_auto_off_label(u->auto_off, b->c, sizeof b->c);
 	full[PM_SCRAPE]       = (menu_row){ "Box Art",   NEEDS_WIFI(net), net };
-	full[PM_ACHIEVEMENTS] = (menu_row){ "Cheevos",
+	full[PM_ACHIEVEMENTS] = (menu_row){ "Achievements",
 	                                   u->ra_in ? u->ra_name : "sign in",
 	                                   true };
 	/* Beside Cheevos because it is the same kind of row: an account, named by
@@ -234,7 +275,12 @@ int sys_menu_build(const sys_ui *u, menu_row *out, menu_bufs *b,
 	full[PM_UPDATE]       = (menu_row){ "System Update",
 	                                   u->update_value ? u->update_value : NEEDS_WIFI(net),
 	                                   true };
+	full[PM_USB]          = (menu_row){ "USB Drive Mode", NULL, true };
 	full[PM_ABOUT]        = (menu_row){ "About TortOS", NULL,   true  };
+	full[PM_G_AUDIO]      = (menu_row){ "Audio",  NULL, true };
+	full[PM_G_THEME]      = (menu_row){ "Theme",  NULL, true };
+	full[PM_G_TOOLS]      = (menu_row){ "Tools",  NULL, true };
+	full[PM_G_SYSTEM]     = (menu_row){ "System", NULL, true };
 	{
 		pm_row ids[PM_ROWS];
 		int k, n = sys_menu_tortos_rows(u, ids);

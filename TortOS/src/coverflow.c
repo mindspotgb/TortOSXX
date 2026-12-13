@@ -479,6 +479,14 @@ static void render_quad(SDL_Renderer *r, SDL_Texture *tex,
 		v[i].color = col[i];
 	}
 	static const int idx[6] = { 0, 1, 2, 0, 2, 3 };
+#ifdef TORTOS_SOFT_SEAMS
+	/* Opaque strips overlap by half a pixel so the software rasterizer's
+	 * edge rule cannot leave a gap between neighbours. */
+	if (col[0].a == 255) {
+		v[1].position.x += 0.5f; v[2].position.x += 0.5f;
+		v[2].position.y += 0.5f; v[3].position.y += 0.5f;
+	}
+#endif
 	SDL_RenderGeometry(r, tex, v, 4, idx, 6);
 }
 
@@ -544,6 +552,9 @@ static void draw_card(SDL_Renderer *r, SDL_Texture *tex, int tw, int th,
 	SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
 
 	int n = lay->strips > 0 ? lay->strips : 16;
+	/* A flat card needs no strips, and strips leave 1 px seams under SDL's
+	 * software rasterizer (the H700 port can draw without a GPU). */
+	if (fabsf(ang) < 1e-4f) n = 1;
 	/* The reflection reaches a common baseline (lay->reflect * hh below the
 	 * card center) no matter how tall the fitted art is: short art gets a
 	 * longer reflection so it reflects to the same depth as tall art. The

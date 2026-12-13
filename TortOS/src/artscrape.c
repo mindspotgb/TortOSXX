@@ -13,6 +13,9 @@
 #include <sys/stat.h>
 #include <time.h>
 
+#include <SDL.h>
+#include <SDL_image.h>
+#include "platform.h"
 #include "artscrape.h"
 #include "artshrink.h"
 #include "config.h"
@@ -22,6 +25,20 @@
 #include "ssrun.h"
 
 #define BASE "https://thumbnails.libretro.com"
+/* thumbnails.libretro.com went empty in December 2026 (its index lists
+ * nothing, every cover 404s). Its source, the libretro-thumbnails GitHub
+ * repositories, still serves every file: one repository per collection, the
+ * collection's name with spaces as underscores. */
+#ifdef TORTOS_ART_GITHUB
+#define GH_RAW  "https://raw.githubusercontent.com/libretro-thumbnails"
+#define GH_TREE "https://api.github.com/repos/libretro-thumbnails"
+static void gh_repo(const char *remote, char *out, size_t n)
+{
+	size_t i;
+	for (i = 0; remote[i] && i + 1 < n; i++) out[i] = remote[i] == ' ' ? '_' : remote[i];
+	out[i] = '\0';
+}
+#endif
 
 /* No-Intro's list for a collection, as libretro-database carries it: every dump
  * with its CRC32, under the name libretro files its covers by. Fetched when a
@@ -55,7 +72,7 @@
  *
  * Eight megabytes because the largest real index is four and the collection
  * grows. Allocated only while the screen is open. */
-#define INDEX_MAX (8 * 1024 * 1024)
+#define INDEX_MAX (16 * 1024 * 1024)
 #define ENTRIES_MAX 4096
 
 /* The folder in systems.cfg, and what libretro calls the same machine.
@@ -78,8 +95,10 @@ static const struct { const char *folder, *remote, *remote2; } MAP[] = {
 	{ "NES",              "Nintendo - Nintendo Entertainment System",
 	                      "Nintendo - Family Computer Disk System" },
 	{ "SNES",             "Nintendo - Super Nintendo Entertainment System", NULL },
-	{ "Game Boy",         "Nintendo - Game Boy", NULL },
-	{ "Game Boy Color",   "Nintendo - Game Boy Color", NULL },
+	/* Each other's second collection: mono games often sit on the Color
+	 * shelf (they run there), and dual-mode carts on the mono one. */
+	{ "Game Boy",         "Nintendo - Game Boy", "Nintendo - Game Boy Color" },
+	{ "Game Boy Color",   "Nintendo - Game Boy Color", "Nintendo - Game Boy" },
 	{ "Game Boy Advance", "Nintendo - Game Boy Advance", NULL },
 	{ "Genesis",          "Sega - Mega Drive - Genesis",
 	                      "Sega - Mega-CD - Sega CD" },
@@ -170,6 +189,22 @@ void art_norm(const char *in, char *out, size_t outn)
 	}
 	while (o > 0 && out[o - 1] == ' ') o--;    /* and trailing ones */
 	out[o] = '\0';
+
+	/* "The Legend of Zelda" vs the catalog's "Legend of Zelda, The": drop
+	 * the word "the" wherever it stands, on both sides alike. */
+	{
+		char *r = out, *w = out;
+		while (*r) {
+			if ((r == out || r[-1] == ' ') && !strncmp(r, "the", 3) &&
+			    (r[3] == ' ' || r[3] == '\0')) {
+				r += r[3] ? 4 : 3;
+				continue;
+			}
+			*w++ = *r++;
+		}
+		while (w > out && w[-1] == ' ') w--;
+		*w = '\0';
+	}
 }
 
 /* ---- choosing between candidates that normalize alike ------------------ */
@@ -320,6 +355,13 @@ int art_tag_score(const char *want, const char *cand)
 			if (!strcmp(c[i], w[j])) { shared = true; break; }
 		if (!shared) score -= 2;
 	}
+	/* A name with no tags at all says nothing about region: prefer the
+	 * US box, then Europe's, over Japan's ("Sim Ant" took SimAnt (Japan)). */
+	if (nw == 0)
+		for (i = 0; i < nc; i++) {
+			if (!strcmp(c[i], "usa"))    score += 3;
+			if (!strcmp(c[i], "europe")) score += 2;
+		}
 	return score;
 }
 
@@ -414,8 +456,11 @@ static char    g_romdir[LIB_PATH];
  * run over an empty library costs the same as before plus a handful of 404s.
  * Adding a few games - the ordinary case, and the one Over The Hare makes
  * ordinary - usually costs no index at all. */
+static long g_steam_id;
+static bool g_steam_hdr;
 enum { P_SYSTEM, P_SS, P_SS_WAIT, P_TRY, P_TRY_WAIT, P_INDEX, P_INDEX_WAIT,
-       P_FUZZY, P_FUZZY_WAIT, P_DAT, P_DAT_WAIT, P_CRC, P_CRC_WAIT };
+       P_FUZZY, P_FUZZY_WAIT, P_DAT, P_DAT_WAIT, P_CRC, P_CRC_WAIT,
+       P_STEAM, P_STEAM_WAIT, P_STEAM_IMG_WAIT };
 
 /* ---- pass zero: ScreenScraper ------------------------------------------
  *
@@ -616,8 +661,13 @@ static bool start_index(const char *remote)
 {
 	char url[ARTURL_MAX], enc[384];
 
+#ifdef TORTOS_ART_GITHUB
+	gh_repo(remote, enc, sizeof enc);
+	snprintf(url, sizeof url, GH_TREE "/%s/git/trees/master?recursive=1", enc);
+#else
 	urlenc(remote, enc, sizeof enc);
 	snprintf(url, sizeof url, BASE "/%s/Named_Boxarts/", enc);
+#endif
 	return net_get_async(url, INDEX_TMP, 60);
 }
 
@@ -644,6 +694,41 @@ static bool parse_index(void)
 	 * against a fraction of the catalog and report the difference as
 	 * missing art. */
 	if (n >= INDEX_MAX - 1) return false;
+
+#ifdef TORTOS_ART_GITHUB
+	/* GitHub's tree is JSON: rewrite each Named_Boxarts path as the href the
+	 * listing page would have carried, url-encoded, in place (each href is
+	 * shorter than the JSON entry it comes from... not always once encoded,
+	 * so into a second buffer). */
+	if (g_html[0] == '{') {
+		static char *conv;
+		size_t used = 0;
+		const char *k = "\"path\":\"Named_Boxarts/";
+		const char *r;
+
+		if (strstr(g_html, "\"truncated\":true")) fprintf(stderr, "art: catalog truncated by GitHub\n");
+		if (!conv) conv = malloc(INDEX_MAX);
+		if (!conv) return false;
+		for (r = g_html; (r = strstr(r, k)); ) {
+			char nm[NAME_MAX_ * 2], en[NAME_MAX_ * 3 + 1];
+			const char *e;
+			size_t l;
+
+			r += strlen(k);
+			e = strchr(r, '"');
+			if (!e) break;
+			l = (size_t)(e - r);
+			if (l >= sizeof nm) { r = e; continue; }
+			memcpy(nm, r, l); nm[l] = '\0';
+			net_urlencode(nm, en, sizeof en);
+			if (used + strlen(en) + 16 >= INDEX_MAX) break;
+			used += (size_t)sprintf(conv + used, "href=\"%s\"\n", en);
+			r = e;
+		}
+		conv[used] = '\0';
+		memcpy(g_html, conv, used + 1);
+	}
+#endif
 
 	for (p = g_html; (p = strstr(p, "href=\"")); ) {
 		const char *q;
@@ -695,8 +780,32 @@ static bool consider(const char *base, const char *nb, const char *cand,
 	return false;
 }
 
+/* Fan translations that carry an English title the catalog files under the
+ * original Japanese one. Prefix of the card's name -> the catalog's name. */
+static const struct { const char *rom, *cat; } ART_ALIAS[] = {
+	{ "Atelier Marie GB",            "Marie no Atelier GB (Japan) (SGB Enhanced) (GB Compatible)" },
+	{ "Medarot Kabuto",              "Medarot - Kabuto Version (Japan) (SGB Enhanced)" },
+	{ "For the Frog the Bell Tolls", "Kaeru no Tame ni Kane wa Naru (Japan)" },
+	{ "The Glory of Heracles",       "Heracles no Eikou - Ugokidashita Kamigami (Japan)" },
+	{ "Rygar",                       "Argos no Juujiken (Japan) (En)" },
+};
+
 static bool match(const char *base, char *out, size_t outn)
 {
+	{
+		size_t k;
+		for (k = 0; k < sizeof ART_ALIAS / sizeof ART_ALIAS[0]; k++)
+			if (!strncmp(base, ART_ALIAS[k].rom, strlen(ART_ALIAS[k].rom)) &&
+			    strstr(g_html, "") ) {
+				char enc[NAME_MAX_ * 3 + 1], key[NAME_MAX_ * 3 + 16];
+				net_urlencode(ART_ALIAS[k].cat, enc, sizeof enc);
+				snprintf(key, sizeof key, "href=\"%s.png\"", enc);
+				if (strstr(g_html, key)) {
+					snprintf(out, outn, "%s", ART_ALIAS[k].cat);
+					return true;
+				}
+			}
+	}
 	char nb[NAME_MAX_], cand[NAME_MAX_];
 	const char *p;
 	bool have_norm = false;
@@ -720,7 +829,57 @@ static bool match(const char *base, char *out, size_t outn)
 		urldec(raw, cand, sizeof cand);
 		if (consider(base, nb, cand, out, outn, &have_norm, &best)) return true;
 	}
-	return have_norm;
+	if (have_norm) return true;
+
+	/* Last: the main title alone, before " - ", when exactly one game in
+	 * the catalog has it ("Eternal Legend - Eien no Densetsu" is "Eternal
+	 * Legend (Japan)"; Moldorian's subtitle is English on the card and
+	 * Japanese in the catalog). Hacks [h] don't count as a second game. */
+	{
+		const char *dash = strstr(base, " - ");
+		char mainb[NAME_MAX_], mn[NAME_MAX_], one[NAME_MAX_] = "", onen[NAME_MAX_] = "";
+		size_t ml;
+		int games = 0;
+
+		if (!dash) return false;
+		snprintf(mainb, sizeof mainb, "%.*s", (int)(dash - base), base);
+		art_norm(mainb, mn, sizeof mn);
+		ml = strlen(mn);
+		if (ml < 4) return false;
+		for (p = g_html; (p = strstr(p, "href=\"")); ) {
+			const char *q;
+			size_t len;
+			char raw[NAME_MAX_ * 2], cn[NAME_MAX_];
+
+			p += 6;
+			q = strchr(p, '"');
+			if (!q) break;
+			len = (size_t)(q - p);
+			if (len < 5 || len >= sizeof raw) continue;
+			if (strncmp(q - 4, ".png", 4) != 0) continue;
+			snprintf(raw, sizeof raw, "%.*s", (int)(len - 4), p);
+			urldec(raw, cand, sizeof cand);
+			if (strstr(cand, "[h")) continue;
+			art_norm(cand, cn, sizeof cn);
+			if (strncmp(cn, mn, ml) || (cn[ml] && cn[ml] != ' ')) continue;
+			/* Same game, other tags: keep the first; a different title
+			 * after the main one is a second game. */
+			{
+				char *b = strstr(cand, " (");
+				char t[NAME_MAX_];
+				snprintf(t, sizeof t, "%.*s", b ? (int)(b - cand) : (int)strlen(cand), cand);
+				if (!onen[0]) { snprintf(onen, sizeof onen, "%s", t); snprintf(one, sizeof one, "%s", cand); games = 1; }
+				else if (strcmp(onen, t)) games++;
+				else if (!strstr(one, "(Japan)") && 0) {}
+			}
+		}
+		if (games == 1) {
+			snprintf(out, outn, "%s", one);
+			fprintf(stderr, "art: %s by its main title, cover %s\n", base, one);
+			return true;
+		}
+	}
+	return false;
 }
 
 /* ---- the loose pass ------------------------------------------------------
@@ -800,6 +959,12 @@ void art_norm_loose(const char *in, char *out, size_t outn)
 		w += len;
 	}
 	words[w] = '\0';
+	/* Spaces out too: "Sim Ant" is the catalog's "SimAnt". */
+	{
+		size_t i2, j = 0;
+		for (i2 = 0; words[i2]; i2++) if (words[i2] != ' ') words[j++] = words[i2];
+		words[j] = '\0';
+	}
 	snprintf(out, outn, "%s", words);
 }
 
@@ -811,7 +976,18 @@ static void consider_loose(const char *base, const char *lb, const char *cand,
 	int sc;
 
 	art_norm_loose(cand, cl, sizeof cl);
-	if (!lb[0] || strcmp(cl, lb)) return;
+	if (!lb[0]) return;
+	if (strcmp(cl, lb)) {
+		/* Or its main title, when the card's name has no subtitle: "Sim
+		 * Ant" is "SimAnt - The Electronic Ant Colony (USA)" as much as
+		 * "SimAnt (Japan)", and the region then decides. */
+		const char *d = strstr(cand, " - ");
+		char m[NAME_MAX_];
+		if (!d || strstr(base, " - ")) return;
+		snprintf(m, sizeof m, "%.*s", (int)(d - cand), cand);
+		art_norm_loose(m, cl, sizeof cl);
+		if (strcmp(cl, lb)) return;
+	}
 	sc = art_tag_score(base, cand);
 	if (!*have || sc > *best) {
 		*best = sc;
@@ -1249,15 +1425,53 @@ static bool art_paths(const char *dir, const char *stem,
 /* Ask for one image by the name libretro would file it under. Used by both
  * passes: pass one guesses the card's own name, pass two passes the name the
  * catalog gave. */
+static bool start_image(const char *remote, const char *name, const char *dest);
+static bool is_cover(const char *path);
+static char g_follow_remote[384];
+static bool g_followed;
+
+/* libretro-thumbnails keeps duplicates as git symlinks: the raw file is the
+ * TARGET's name. Follow once; anything else that is not an image is a miss.
+ * Returns 0 to keep waiting (a follow started), >0 found, <0 not there. */
+static int settle_cover(int r)
+{
+	char tgt[NAME_MAX_ * 2];
+	FILE *f;
+	size_t n;
+
+	if (r <= 0 || is_cover(g_pending)) { g_followed = false; return r; }
+	f = fopen(g_pending, "rb");
+	n = f ? fread(tgt, 1, sizeof tgt - 1, f) : 0;
+	if (f) fclose(f);
+	unlink(g_pending);
+	tgt[n] = '\0';
+	if (!g_followed && n > 4 && n < 300 && !strchr(tgt, '/') &&
+	    !strcmp(tgt + n - 4, ".png")) {
+		char dest[sizeof g_pending];
+		tgt[n - 4] = '\0';
+		g_followed = true;
+		snprintf(dest, sizeof dest, "%s", g_pending);
+		if (start_image(g_follow_remote, tgt, dest)) return 0;
+	}
+	g_followed = false;
+	return -1;
+}
+
 static bool start_image(const char *remote, const char *name, const char *dest)
 {
 	char url[ARTURL_MAX], er[384], en[NAME_MAX_ * 3 + 1];
 
-	urlenc(remote, er, sizeof er);
 	urlenc(name, en, sizeof en);
+#ifdef TORTOS_ART_GITHUB
+	gh_repo(remote, er, sizeof er);
+	snprintf(url, sizeof url, GH_RAW "/%s/master/Named_Boxarts/%s.png", er, en);
+#else
+	urlenc(remote, er, sizeof er);
 	snprintf(url, sizeof url, BASE "/%s/Named_Boxarts/%s.png", er, en);
+#endif
 	snprintf(g_pending, sizeof g_pending, "%s", dest);
 	snprintf(g_asked, sizeof g_asked, "%s", name);
+	snprintf(g_follow_remote, sizeof g_follow_remote, "%s", remote);
 	return net_get_async(url, g_pending, 60);
 }
 
@@ -1453,6 +1667,8 @@ int art_step(void)
 		int r = net_async_poll();
 
 		if (r == 0) return 1;
+		r = settle_cover(r);
+		if (r == 0) return 1;
 		say("art: %s from libretro by its own name: %s, %s\n", g_roms[g_ri],
 		    r > 0 ? "found" : "not there", answer());
 		/* A miss here is ordinary - it means libretro spells this game
@@ -1483,7 +1699,37 @@ int art_step(void)
 		/* Distinguished on purpose: a network or TLS failure is not "these
 		 * games have no art", and reporting it as one is how a certificate
 		 * change gets mistaken for a library full of missing games. */
-		if (r < 0) { g_st.missing += g_nretry; return next_system("index fetch failed"); }
+		/* GitHub's API allows 60 unauthenticated calls an hour: keep each
+		 * catalog on the card, and use the kept one when a fetch fails. */
+		{
+			char cache[ARTPATH_MAX], cmd[ARTPATH_MAX * 2 + 32];
+			char rn[256];
+			size_t k;
+			snprintf(rn, sizeof rn, "%s", remote_nth(g_sys[g_si].folder, g_rem));
+			for (k = 0; rn[k]; k++) if (!isalnum((unsigned char)rn[k])) rn[k] = '_';
+			snprintf(cache, sizeof cache, "%s/artindex-%s.json", P_USERDATA, rn);
+			if (r > 0) {
+				snprintf(cmd, sizeof cmd, "cp -f '%s' '%s'", INDEX_TMP, cache);
+				if (system(cmd) != 0) { /* not fatal */ }
+			} else {
+				snprintf(cmd, sizeof cmd, "cp -f '%s' '%s'", cache, INDEX_TMP);
+				if (access(cache, R_OK) == 0 && system(cmd) == 0) {
+					say("art: %s: using the kept catalog\n", g_sys[g_si].folder);
+					r = 1;
+				}
+			}
+		}
+		if (r < 0) {
+#ifdef TORTOS_ART_STEAM
+			g_nleft = 0;
+			g_qi = 0;
+			g_phase = P_STEAM;
+			say("art: %s: catalog unreachable, trying Steam only\n", g_sys[g_si].folder);
+			return 1;
+#else
+			g_st.missing += g_nretry; return next_system("index fetch failed");
+#endif
+		}
 		if (!parse_index()) {
 			g_st.missing += g_nretry;
 			return next_system("index unreadable or empty");
@@ -1520,6 +1766,16 @@ int art_step(void)
 				g_phase = P_INDEX;
 				return 1;
 			}
+#ifdef TORTOS_ART_STEAM
+			if (g_nleft > 0) {
+				memcpy(g_retry, g_left, (size_t)g_nleft * sizeof g_left[0]);
+				g_nretry = g_nleft;
+				g_nleft = 0;
+				g_qi = 0;
+				g_phase = P_STEAM;
+				return 1;
+			}
+#endif
 			g_st.missing += g_nleft;
 			g_nleft = 0;
 			return next_system(NULL);
@@ -1550,6 +1806,8 @@ int art_step(void)
 	case P_FUZZY_WAIT: {
 		int r = net_async_poll();
 
+		if (r == 0) return 1;
+		r = settle_cover(r);
 		if (r == 0) return 1;
 		say("art: %s from libretro as \"%s\": %s, %s\n", g_roms[g_retry[g_qi]],
 		    g_asked, r > 0 ? "found" : "not there", answer());
@@ -1621,9 +1879,133 @@ int art_step(void)
 		return 1;
 	}
 
+#ifdef TORTOS_ART_STEAM
+	/* ---- last: Steam, for new retro releases libretro does not carry ---
+	 * Aftermarket and homebrew cartridges (Astebros, Demons of Asteborg) are
+	 * often sold on Steam too, and its portrait library art needs no key. A
+	 * hit must match the title loosely, so a different game is never taken. */
+	case P_STEAM: {
+		g_steam_hdr = false;
+		char term[NAME_MAX_], enc[NAME_MAX_ * 3 + 1], url[ARTURL_MAX];
+		const char *r = g_roms[g_retry[g_qi]];
+		size_t k;
+
+		if (g_qi >= g_nretry) {
+			g_st.missing += g_nleft;
+			g_nleft = 0;
+			return next_system(NULL);
+		}
+		for (k = 0; r[k] && r[k] != '(' && r[k] != '[' && k + 1 < sizeof term; k++)
+			term[k] = r[k];
+		while (k > 0 && term[k - 1] == ' ') k--;
+		term[k] = '\0';
+		net_urlencode(term, enc, sizeof enc);
+		snprintf(url, sizeof url,
+		         "https://store.steampowered.com/api/storesearch/?term=%s&l=english&cc=US", enc);
+		snprintf(g_asked, sizeof g_asked, "%s", term);
+		if (!net_get_async(url, "/tmp/tortos-steam", 30)) {
+			g_left[g_nleft++] = g_retry[g_qi++];
+			return 1;
+		}
+		g_phase = P_STEAM_WAIT;
+		return 1;
+	}
+
+	case P_STEAM_WAIT: {
+		int r = net_async_poll();
+		char buf[8192], want[NAME_MAX_], got[NAME_MAX_], name[NAME_MAX_], url[ARTURL_MAX];
+		const char *p2;
+		long id = 0;
+		size_t n = 0;
+		FILE *f;
+
+		if (r == 0) return 1;
+		f = r > 0 ? fopen("/tmp/tortos-steam", "rb") : NULL;
+		if (f) { n = fread(buf, 1, sizeof buf - 1, f); fclose(f); }
+		remove("/tmp/tortos-steam");
+		buf[n] = '\0';
+		name[0] = '\0';
+		/* Each item: ..."id":123,..."name":"..." - take the first whose name
+		 * matches loosely. */
+		art_norm_loose(g_asked, want, sizeof want);
+		say("art: Steam search \"%s\": %s, %zu bytes\n", g_asked,
+		    r > 0 ? "ok" : "failed", n);
+		/* Steam's items read {"type":"app","name":"...","id":N,...}: the name
+		 * comes first, the id after it in the same object. */
+		for (p2 = buf; (p2 = strstr(p2, "\"name\":\"")); ) {
+			const char *nm = p2 + 8, *idp, *end;
+			size_t l = 0;
+
+			while (nm[l] && nm[l] != '"' && l + 1 < sizeof name) { name[l] = nm[l]; l++; }
+			name[l] = '\0';
+			p2 = nm + l;
+			end = strchr(p2, '}');
+			idp = strstr(p2, "\"id\":");
+			if (!idp || (end && idp > end)) continue;
+			art_norm_loose(name, got, sizeof got);
+			say("art: Steam item \"%s\" id %ld\n", name, strtol(idp + 5, NULL, 10));
+			if (want[0] && !strcmp(want, got)) { id = strtol(idp + 5, NULL, 10); break; }
+		}
+		if (id <= 0 ||
+		    !art_paths(dir, g_roms[g_retry[g_qi]], media, sizeof media, dest, sizeof dest)) {
+			say("art: %s on Steam: no match\n", g_roms[g_retry[g_qi]]);
+			g_left[g_nleft++] = g_retry[g_qi++];
+			g_phase = P_STEAM;
+			return 1;
+		}
+		mkdir(media, 0777);
+		g_steam_id = id;
+		snprintf(url, sizeof url,
+		         "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/%ld/library_600x900.jpg", id);
+		snprintf(g_pending, sizeof g_pending, "%s", dest);
+		say("art: %s on Steam as \"%s\" (app %ld)\n", g_roms[g_retry[g_qi]], name, id);
+		if (!net_get_async(url, g_pending, 60)) {
+			g_left[g_nleft++] = g_retry[g_qi++];
+			g_phase = P_STEAM;
+			return 1;
+		}
+		g_phase = P_STEAM_IMG_WAIT;
+		return 1;
+	}
+
+	case P_STEAM_IMG_WAIT: {
+		int r = net_async_poll();
+
+		if (r == 0) return 1;
+		if (r > 0 && is_cover(g_pending)) {
+			/* Steam serves JPEG: make it a real PNG like every other cover. */
+			SDL_Surface *im = IMG_Load(g_pending);
+			char tmp[ARTPATH_MAX + 8];
+			snprintf(tmp, sizeof tmp, "%s.tmp", g_pending);
+			if (im && IMG_SavePNG(im, tmp) == 0) rename(tmp, g_pending);
+			else unlink(tmp);
+			if (im) SDL_FreeSurface(im);
+			art_shrink(g_pending);
+			g_st.found++;
+		}
+		else if (!g_steam_hdr) {
+			/* Not every app has portrait library art; the store header does. */
+			char url[ARTURL_MAX];
+			unlink(g_pending);
+			g_steam_hdr = true;
+			snprintf(url, sizeof url,
+			         "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/%ld/header.jpg",
+			         g_steam_id);
+			if (net_get_async(url, g_pending, 60)) return 1;
+			g_left[g_nleft++] = g_retry[g_qi];
+		}
+		else { unlink(g_pending); g_left[g_nleft++] = g_retry[g_qi]; }
+		g_qi++;
+		g_phase = P_STEAM;
+		return 1;
+	}
+#endif
+
 	case P_CRC_WAIT: {
 		int r = net_async_poll();
 
+		if (r == 0) return 1;
+		r = settle_cover(r);
 		if (r == 0) return 1;
 		say("art: %s from libretro as \"%s\": %s, %s\n", g_roms[g_retry[g_qi]],
 		    g_asked, r > 0 ? "found" : "not there", answer());

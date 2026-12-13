@@ -31,4 +31,7 @@ bool notice_render(const char *heading, const char *body, const char *path);
  * there is no font. */
 uint8_t *notice_pixels(const char *heading, const char *body, int *w, int *h);
 
+/* A PNG drawn at the left of the NEXT notice only (an achievement badge). */
+void notice_set_icon(const char *png);
+
 #endif

@@ -15,6 +15,7 @@
 #include "rahash.h"
 #include "rajson.h"
 #include "net.h"
+#include "platform.h"
 
 static char g_user[RA_USER_MAX];
 static char g_token[RA_TOKEN_MAX];
@@ -176,7 +177,7 @@ bool ra_set_from_json(const char *json, size_t len, long gameid,
 	        gameid, console, title);
 
 	while (js_next(ach, &it, &e)) {
-		char mem[65536], atitle[128] = "", adesc[256] = "";
+		char mem[65536], atitle[128] = "", adesc[256] = "", badge[16] = "";
 		long id = 0, points = 0, flags = 3;
 
 		if (js_member(e, "ID", &v)) id = js_int(v);
@@ -192,6 +193,7 @@ bool ra_set_from_json(const char *json, size_t len, long gameid,
 		if (js_member(e, "Title", &v)) { js_str(v, atitle, sizeof atitle); tsv_safe(atitle); }
 		if (js_member(e, "Points", &v)) points = js_int(v);
 		if (js_member(e, "Description", &v)) { js_str(v, adesc, sizeof adesc); tsv_safe(adesc); }
+		if (js_member(e, "BadgeName", &v)) { js_str(v, badge, sizeof badge); tsv_safe(badge); }
 
 		/* Two notices RetroAchievements sends as if they were achievements,
 		 * both with the condition `1=1.300.` - true after 300 frames.
@@ -213,7 +215,14 @@ bool ra_set_from_json(const char *json, size_t len, long gameid,
 		if (!strncmp(atitle, "Warning: Unknown Emulator", 25) ||
 		    !strncmp(atitle, "Unsupported Game Version", 24)) { warned++; continue; }
 
-		fprintf(out, "#:\t%ld\t%ld\t%s\t%s\n", id, points, atitle, adesc);
+		fprintf(out, "#:\t%ld\t%ld\t%s\t%s\t%s\n", id, points, atitle, adesc[0] ? adesc : " ", badge);
+		if (badge[0]) {
+			/* Badges fetched in the background, once, for the unlock notice. */
+			FILE *bl;
+			char lp[512];
+			snprintf(lp, sizeof lp, "%s/badges.todo", P_USERDATA);
+			if ((bl = fopen(lp, "a"))) { fprintf(bl, "%s\n", badge); fclose(bl); }
+		}
 		fprintf(out, "%ld\t%s\n", id, mem);
 		kept++;
 	}
@@ -225,6 +234,15 @@ bool ra_set_from_json(const char *json, size_t len, long gameid,
 		fprintf(stderr, "ra: RA sent its unregistered-client notice for game %ld; "
 		                "dropped\n", gameid);
 	fprintf(stderr, "ra: %d achievements cached for game %ld\n", kept, gameid);
+	{
+		char cmd[1024];
+		snprintf(cmd, sizeof cmd,
+		         "(d='%s'; mkdir -p \"$d/badges\"; sort -u \"$d/badges.todo\" 2>/dev/null | while read b; do "
+		         "[ -s \"$d/badges/$b.png\" ] || curl -sfL --cacert /mnt/SDCARD/TortOS/cacert.pem -m 20 "
+		         "-o \"$d/badges/$b.png\" \"https://media.retroachievements.org/Badge/$b.png\"; done; "
+		         "rm -f \"$d/badges.todo\") >/dev/null 2>&1 &", P_USERDATA);
+		if (system(cmd) != 0) fprintf(stderr, "ra: badge fetch did not start\n");
+	}
 	return true;
 }
 

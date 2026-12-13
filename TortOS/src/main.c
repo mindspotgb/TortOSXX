@@ -54,6 +54,7 @@
 #include "ui.h"
 #include "wifi_menu.h"
 #include "update.h"
+#include "zipx.h"
 #include "../tools/tortos-update/sha256.h"
 
 #include <SDL.h>
@@ -104,6 +105,8 @@ typedef struct {
 	 * whatever sits at index 0 is what an untouched card plays at - see the
 	 * note on DMODES itself. */
 	int dmode;
+	int dfx;        /* index into DFX: the filter */
+	bool bezel;     /* frame around the picture, if a PNG exists */
 	/* Index into SORTS. Zero is by name, which is what every shelf was
 	 * before this existed and what an untouched one still is. On Muse's
 	 * shelf an ml_order instead, whose zero is by artist. */
@@ -154,6 +157,18 @@ static const struct { const char *name, *label; } DMODES[] = {
 	{ "native",           "Native 1:1"   },
 };
 #define DMODE_COUNT ((int)(sizeof DMODES / sizeof DMODES[0]))
+
+/* Diatom's filters (H700 port): names are protocol strings. */
+static const struct { const char *name, *label; } DFX[] = {
+	{ "nearest",   "Off"       },
+	{ "sharp",     "Smooth"    },
+	{ "scanlines", "Scanlines" },
+	{ "lcd",       "LCD grid"  },
+	{ "dots",      "Dots"      },
+};
+#define DFX_COUNT ((int)(sizeof DFX / sizeof DFX[0]))
+
+static int g_pm_pick;   /* the submenu chosen at the TortOS menu's top level */
 
 typedef struct {
 	systems_cfg sys;
@@ -263,6 +278,14 @@ static void display_load(app *a)
 
 	for (i = 0; i < a->sys.count; i++) {
 		snprintf(key, sizeof key, "display.%s", a->sys.systems[i].tag);
+		snprintf(key, sizeof key, "filter.%s", a->sys.systems[i].tag);
+		if (db_get_str(db_dev(), key, name, sizeof name, NULL))
+			for (k = 0; k < DFX_COUNT; k++)
+				if (!strcmp(DFX[k].name, name)) { a->view[i].dfx = k; break; }
+		snprintf(key, sizeof key, "bezel.%s", a->sys.systems[i].tag);
+		if (db_get_str(db_dev(), key, name, sizeof name, NULL))
+			a->view[i].bezel = !strcmp(name, "on");
+		snprintf(key, sizeof key, "display.%s", a->sys.systems[i].tag);
 		if (!db_get_str(db_dev(), key, name, sizeof name, NULL)) continue;
 		for (k = 0; k < DMODE_COUNT; k++)
 			if (!strcmp(DMODES[k].name, name)) { a->view[i].dmode = k; break; }
@@ -289,7 +312,89 @@ static void display_save(app *a)
 	for (i = 0; i < a->sys.count; i++) {
 		snprintf(key, sizeof key, "display.%s", a->sys.systems[i].tag);
 		db_set_str(db_dev(), key, DMODES[a->view[i].dmode].name);
+		snprintf(key, sizeof key, "filter.%s", a->sys.systems[i].tag);
+		db_set_str(db_dev(), key, DFX[a->view[i].dfx].name);
+		snprintf(key, sizeof key, "bezel.%s", a->sys.systems[i].tag);
+		db_set_str(db_dev(), key, a->view[i].bezel ? "on" : "off");
 	}
+}
+
+/* The bezel PNG for a system: $TORTOS_DIR/bezels/<TAG>.png, drawn for a
+ * 640x480 screen. A screen of another size (720x480, 720x720) takes only one
+ * drawn for it, <TAG>-<W>x<H>.png, and goes without a frame otherwise: a
+ * 640x480 one stretched onto it would sit in the wrong place around the
+ * picture. */
+static bool bezel_png(app *a, int o, char *out, size_t n)
+{
+	const char *d = getenv("TORTOS_DIR");
+	struct stat st;
+	int w = 640, h = 480;
+
+	plat_screen_size(&w, &h);
+	if (w == 640 && h == 480)
+		snprintf(out, n, "%s/bezels/%s.png", d && *d ? d : "/mnt/sdcard/TortOS",
+		         a->sys.systems[o].tag);
+	else
+		snprintf(out, n, "%s/bezels/%s-%dx%d.png", d && *d ? d : "/mnt/sdcard/TortOS",
+		         a->sys.systems[o].tag, w, h);
+	return stat(out, &st) == 0;
+}
+
+/* Converted once per boot to Diatom's raw DTOV, panel-sized. */
+static bool bezel_dtov(app *a, int o, char *out, size_t n)
+{
+	char png[512];
+	struct stat st;
+	SDL_Surface *raw, *conv, *fit;
+	FILE *f;
+	unsigned char hdr[8];
+	int W = 640, H = 480;
+	bool ok = false;
+
+	plat_screen_size(&W, &H);
+	if (!bezel_png(a, o, png, sizeof png)) return false;
+	/* By size too: a TV plugged in mid-boot wants its own */
+	snprintf(out, n, "/tmp/tortos_bezel_%s-%dx%d.dtov", a->sys.systems[o].tag, W, H);
+	if (stat(out, &st) == 0) return true;
+	raw = IMG_Load(png);
+	if (!raw) return false;
+	conv = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_ARGB8888, 0);
+	SDL_FreeSurface(raw);
+	if (!conv) return false;
+	fit = SDL_CreateRGBSurfaceWithFormat(0, W, H, 32, SDL_PIXELFORMAT_ARGB8888);
+	if (fit) {
+		SDL_SetSurfaceBlendMode(conv, SDL_BLENDMODE_NONE);
+		SDL_BlitScaled(conv, NULL, fit, NULL);
+		f = fopen(out, "wb");
+		if (f) {
+			int y;
+			memcpy(hdr, "DTOV", 4);
+			hdr[4] = W & 0xff; hdr[5] = W >> 8; hdr[6] = H & 0xff; hdr[7] = H >> 8;
+			ok = fwrite(hdr, 1, 8, f) == 8;
+			for (y = 0; ok && y < H; y++)
+				ok = fwrite((uint8_t *)fit->pixels + (size_t)y * fit->pitch, 4, W, f) == (size_t)W;
+			fclose(f);
+			if (!ok) unlink(out);
+		}
+		SDL_FreeSurface(fit);
+	}
+	SDL_FreeSurface(conv);
+	return ok;
+}
+
+/* Mode, filter and frame for system o, in one SETDISPLAY. */
+static void send_display(app *a, int o)
+{
+	char dt[256];
+	const sysview *v = &a->view[o];
+
+	bool bz = v->bezel && bezel_dtov(a, o, dt, sizeof dt);
+
+	/* A frame brings its own grid; a shade on top only darkens it. */
+	plat_resident_line("SETDISPLAY\tmode=%s\tfilter=%s\tpath=%s",
+	                   DMODES[v->dmode].name,
+	                   bz && v->dfx >= 2 ? "nearest" : DFX[v->dfx].name,
+	                   bz ? dt : "none");
 }
 
 /* ---------- per-system sort order ----------------------------------------- */
@@ -2634,6 +2739,11 @@ static void on_cheevo_unlocked(int id)
 			snprintf(head, sizeof head, "Unlocked");
 
 		snprintf(p, sizeof p, "%s/notice.dtov", P_USERDATA);
+		if (c && c->badge[0]) {
+			char ip[CFG_STR * 2];
+			snprintf(ip, sizeof ip, "%s/badges/%s.png", P_USERDATA, c->badge);
+			if (access(ip, R_OK) == 0) notice_set_icon(ip);
+		}
 		if (notice_render(head, c && c->title[0] ? c->title : "Unlocked", p))
 			plat_resident_line("OVERLAY\tpath=%s\tms=4000", p);
 	}
@@ -2653,6 +2763,15 @@ static void on_speed(int x)
 	snprintf(p, sizeof p, "%s/notice.dtov", P_USERDATA);
 	if (notice_render("Fast forward", body, p))
 		plat_resident_line("OVERLAY\tpath=%s\tms=1500", p);
+}
+
+/* A state that could not be written (a read-only card, 2026-12-12) was
+ * silent. Say so over the game. In /tmp: the card may be what failed. */
+static void on_save_failed(void)
+{
+	const char *p = "/tmp/tortos_notice.dtov";
+	if (notice_render("Save failed", "The card could not be written", p))
+		plat_resident_line("OVERLAY\tpath=%s\tms=4000", p);
 }
 
 /* ---------- where you were ------------------------------------------------ */
@@ -3035,10 +3154,42 @@ static void redraw_at(Uint32 t);   /* below, with the rest of the redraw clock *
  * long until it changes by itself, in ms, and tells the shelf's loop the same,
  * so a screen that only draws when something moves still blinks it. Diatom
  * blinks its own over a game on the same rhythm. */
+/* H700 port: a battery gauge always shown, top right. Read every 10 s. */
+static bool g_gauge_off;
+static void draw_battery_gauge(SDL_Renderer *r)
+{
+	if (g_gauge_off) return;
+	static Uint32 at; static int pct = -1; static bool chg;
+	Uint32 now = plat_now_ms();
+	int x = TORTOS_SCREEN_W - 70, y = 22, w = 40, h = 20, fill;
+	SDL_Rect o, f;
+
+	if (!at || now - at > 10000) {
+		int p = -1; bool c = false;
+		if (plat_battery(&p, &c)) { pct = p; chg = c; } else pct = -1;
+		at = now ? now : 1;
+	}
+	if (pct < 0) return;
+	SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+	SDL_SetRenderDrawColor(r, 0, 0, 0, 110);
+	f = (SDL_Rect){ x - 4, y - 4, w + 12, h + 8 }; SDL_RenderFillRect(r, &f);
+	SDL_SetRenderDrawColor(r, 235, 235, 235, 230);
+	o = (SDL_Rect){ x, y, w, h }; SDL_RenderDrawRect(r, &o);
+	o = (SDL_Rect){ x + 1, y + 1, w - 2, h - 2 }; SDL_RenderDrawRect(r, &o);
+	f = (SDL_Rect){ x + w, y + 6, 4, h - 12 }; SDL_RenderFillRect(r, &f);
+	fill = (w - 6) * (pct > 100 ? 100 : pct) / 100;
+	if (chg) SDL_SetRenderDrawColor(r, 240, 200, 60, 255);
+	else if (pct <= 20) SDL_SetRenderDrawColor(r, 224, 72, 72, 255);
+	else SDL_SetRenderDrawColor(r, 110, 210, 110, 255);
+	f = (SDL_Rect){ x + 3, y + 3, fill, h - 6 }; SDL_RenderFillRect(r, &f);
+}
+
 static unsigned draw_battery_dot(SDL_Renderer *r)
 {
 	Uint32 now, flip;
 	int level = battery_level();
+
+	draw_battery_gauge(r);
 
 	if (level == 0) return (unsigned)-1;
 	if (level == 1) { draw_low_battery_dot(r); return (unsigned)-1; }
@@ -3081,6 +3232,40 @@ static Uint32 g_redraw_at = 0;
 
 static void redraw_at(Uint32 t) { if (t < g_redraw_at) g_redraw_at = t; }
 static void redraw_now(void)    { g_redraw_at = 0; }
+
+/* THE STAGE: the shelves and the save strip are laid out for 768 lines, with
+ * the title at 40, the name at 618 and the count at 690, and the cards sized
+ * off that height. A screen taller than that (the 720x720 panel, drawn at
+ * 1024x1024) keeps them as they are and centered, rather than stretching the
+ * cards: the screen height reads as 768 while they draw, offset by a
+ * viewport. The background and anything centered on the whole screen, menus
+ * included, still get all of it. On 768 lines or fewer this does nothing. */
+#define STAGE_LINES 768
+static int g_stage_y = -1;      /* the offset while on stage, -1 when off */
+static int g_stage_full;        /* the screen's height, put back after */
+
+static void stage_apply(app *a)
+{
+	if (g_stage_y < 0) return;
+	SDL_RenderSetViewport(a->r, &(SDL_Rect){ 0, g_stage_y, TORTOS_SCREEN_W, STAGE_LINES });
+}
+
+static void stage_on(app *a)
+{
+	if (g_stage_y >= 0 || TORTOS_SCREEN_H <= STAGE_LINES) return;
+	g_stage_full = TORTOS_SCREEN_H;
+	g_stage_y = (TORTOS_SCREEN_H - STAGE_LINES) / 2;
+	tortos_screen_h = STAGE_LINES;
+	stage_apply(a);
+}
+
+static void stage_off(app *a)
+{
+	if (g_stage_y < 0) return;
+	SDL_RenderSetViewport(a->r, NULL);
+	tortos_screen_h = g_stage_full;
+	g_stage_y = -1;
+}
 
 static void draw_background(app *a)
 {
@@ -3273,7 +3458,7 @@ static void draw_both(app *a)
 			draw_face_for(a, s1);
 			SDL_RenderFlush(a->r);
 		}
-		if (plan != FACES_NONE) plat_draw_to_screen();
+		if (plan != FACES_NONE) { plat_draw_to_screen(); stage_apply(a); }
 		cf_draw_cube(a->r, fa, fb, sfrac, TORTOS_SCREEN_W, TORTOS_SCREEN_H,
 		             false, a->sys.systems[s0].accent,
 		             a->sys.systems[s1].accent);
@@ -3312,7 +3497,7 @@ static void draw_both(app *a)
 				draw_games_face(a, v, s, g1);
 				SDL_RenderFlush(a->r);
 			}
-			if (plan != FACES_NONE) plat_draw_to_screen();
+			if (plan != FACES_NONE) { plat_draw_to_screen(); stage_apply(a); }
 			cf_draw_cube(a->r, fa, fb, gfrac, TORTOS_SCREEN_W,
 			             TORTOS_SCREEN_H, true,
 			             a->sys.systems[a->sys_cursor].accent,
@@ -3799,8 +3984,10 @@ static void draw_shelf(app *a)
 	/* An empty card is only the background here: the welcome draws over it
 	 * from render, so a menu opened over it doesn't sit on a second panel. */
 	if (a->sys.count > 0) {
+		stage_on(a);
 		if (a->screen == SCREEN_SYSTEMS) draw_systems(a);
 		else draw_games(a);
+		stage_off(a);
 	}
 	draw_battery_dot(a->r);
 }
@@ -3887,7 +4074,8 @@ static void anim_launch(app *a, unsigned ms)
 	int tw = 0, th = 0;
 	SDL_Texture *card;
 
-	cf_focus_rect(&CF_LAYOUT_GAMES, TORTOS_SCREEN_W, TORTOS_SCREEN_H, &from);
+	cf_focus_rect(&CF_LAYOUT_GAMES, TORTOS_SCREEN_W,
+	              TORTOS_SCREEN_H < STAGE_LINES ? TORTOS_SCREEN_H : STAGE_LINES, &from);
 	card = v->list.count ? game_get_tex(a, v->cursor, &tw, &th, NULL) : NULL;
 
 	while ((now = plat_now_ms()) - t0 < ms) {
@@ -4968,8 +5156,28 @@ static void up_cache_path(char *out, size_t n)
 	snprintf(out, n, "%s/update-check", P_USERDATA);
 }
 
+/* A release launch.sh had to take back (it never reached its first frame)
+ * is not offered again: .update/rolled-back names it. */
+static void up_skip_rolled_back(void)
+{
+	char path[CFG_STR * 3], ver[32] = "";
+	FILE *f;
+
+	if (g_up_state != UPDATE_WAITING) return;
+	up_path(path, sizeof path, "rolled-back");
+	if (!(f = fopen(path, "r"))) return;
+	if (!fgets(ver, sizeof ver, f)) ver[0] = '\0';
+	fclose(f);
+	ver[strcspn(ver, "\r\n")] = '\0';
+	if (!strcmp(ver, g_up_rel.version)) {
+		fprintf(stderr, "update: %s was taken back once; not offered\n", ver);
+		g_up_state = UPDATE_CURRENT;
+	}
+}
+
 static void up_set_value(void)
 {
+	up_skip_rolled_back();
 	if (g_up_state == UPDATE_WAITING)
 		snprintf(g_up_value, sizeof g_up_value, "%s available", g_up_rel.version);
 	else if (g_up_state == UPDATE_CURRENT)
@@ -6005,7 +6213,7 @@ static void  xfer_after_write(const char *abs);
  * checks it against GitHub's SHA-256 a slice at a time, so the page keeps
  * getting answers, then asks on the device and makes System Update's
  * handoff. */
-static void up_handoff(app *a, const char *heading, char *note, size_t n);   /* below */
+static bool up_handoff(app *a, const char *heading, char *note, size_t n);   /* below */
 typedef enum { WU_NONE, WU_CHECK, WU_HASHING, WU_ASK } wire_up_phase;
 static wire_up_phase  g_wu;
 static update_release g_wu_offer;
@@ -6065,14 +6273,12 @@ static void xfer_screen_over(app *a, bool over_cable)
 	hare_set_page(cable ? "wire.html" : NULL);
 	hare_set_after_write(xfer_after_write);
 	g_wu = WU_NONE;
-	if (cable) {
-		char dir[CFG_STR * 3];
-
-		up_path(dir, sizeof dir, "");
-		hare_set_update(dir, TORTOS_VERSION, plat_device_name(), wire_up_received);
-	} else {
-		hare_set_update(NULL, NULL, NULL, NULL);
-	}
+	/* The page offers no updates on the H700: the device fetches the release
+	 * itself over Wi-Fi (System Update), and a page can't download a GitHub
+	 * release file for it (no CORS header there). A model without Wi-Fi is
+	 * updated by unzipping the release onto the card. */
+	(void)wire_up_received;
+	hare_set_update(NULL, NULL, NULL, NULL);
 	if (!hare_start(P_ROMS, P_CARD, P_SHARED, P_WEB)) {
 		menu_row row = { "Could not start", NULL, false };
 
@@ -6257,7 +6463,11 @@ static void xfer_screen_over(app *a, bool over_cable)
 					hare_poll();
 				g_up_rel = g_wu_offer;
 				snprintf(head2, sizeof head2, "Update to %s", g_wu_offer.version);
-				up_handoff(a, head2, note, sizeof note);
+				if (up_handoff(a, head2, note, sizeof note)) {
+					hare_stop();
+					plat_cable_slow_charge(false);
+					return;
+				}
 				/* Back here means it didn't happen; note says why. */
 				g_up_rel = kept;
 				hare_update_state("refused", note);
@@ -6839,7 +7049,7 @@ static menu_result info_key(app *a, void *ctx, in_button key, int sel)
 		return MENU_STAY;
 	}
 
-	if (!strcmp(rows[sel].label, "Cheevos")) {
+	if (!strcmp(rows[sel].label, "Achievements")) {
 		/* The set the gatherer loaded to count this row is still the loaded
 		 * one, so the list has what it needs without reloading it. Over the
 		 * shelf rather than a paused frame: no game is running here. */
@@ -7402,24 +7612,24 @@ static bool stats_screen(app *a)
 	return false;
 }
 
-/* ---- System Update: the screen (TortOS#69, src/update.h) --------------------
+/* ---- System Update: the screen (src/update.h) --------------------------------
  *
  * What the last check said, and the way to the update: a confirm, then the
- * release's SHA256SUMS, the image into .update/ on the card with a bar, its
- * SHA-256 against both GitHub's digest and SHA256SUMS, the request, and init
- * told to hand over to the updater (plat_update_handoff), which writes it
- * after everything else has stopped. Every step is a little of each frame,
- * so the power button and B always answer. */
+ * zip into .update/ on the card with a bar, its size and SHA-256 against the
+ * release's (GitHub's digest and the notes, which update_parse has already
+ * held to each other), the zip unpacked into .update/stage/, the request,
+ * and TortOS ends so launch.sh can put the new files in place
+ * (plat_update_handoff). Every step is a little of each frame, so the power
+ * button and B always answer. */
 
 #define UP_FEED_TMP "/tmp/tortos-release.json"
-#define UP_SUMS_TMP "/tmp/tortos-SHA256SUMS"
 
 typedef enum {
 	UP_IDLE,          /* showing what is known */
 	UP_CHECKING,      /* asking the release feed */
-	UP_SUMS,          /* fetching SHA256SUMS, before the image */
-	UP_DOWNLOADING,   /* the image, into .update/ */
+	UP_DOWNLOADING,   /* the zip, into .update/ */
 	UP_VERIFYING,     /* its SHA-256, read back off the card */
+	UP_UNPACKING,     /* into .update/stage/ */
 } up_phase;
 
 static long long up_file_size(const char *path)
@@ -7559,9 +7769,8 @@ static void upbg_poll(app *a)
 	if (update_toast_due(g_up_state, wifi, g_upbg_toasted)) upbg_toast(a);
 }
 
-/* Clear .update/ of everything but `keep`, the updater's log and its last
- * result: an older release's image, a half download, a request nobody
- * acted on. */
+/* Clear .update/ of everything but `keep` and launch.sh's own files: an
+ * older release's zip, a half download, a request nobody acted on. */
 static void up_tidy(const char *keep)
 {
 	char dir[CFG_STR * 2], path[CFG_STR * 3];
@@ -7571,8 +7780,12 @@ static void up_tidy(const char *keep)
 	up_path(dir, sizeof dir, "");
 	if (!(d = opendir(dir))) return;
 	while ((e = readdir(d))) {
+		/* Files only: stage/ and prev/ are launch.sh's, as are its log,
+		 * its result and the start count of an update being tried. */
 		if (e->d_name[0] == '.' || !strcmp(e->d_name, "update.log") ||
-		    !strcmp(e->d_name, "result") || (keep && !strcmp(e->d_name, keep)))
+		    !strcmp(e->d_name, "result") || !strcmp(e->d_name, "verify") ||
+		    !strcmp(e->d_name, "first-frame") || !strcmp(e->d_name, "apply.sh") ||
+		    !strcmp(e->d_name, "rolled-back") || (keep && !strcmp(e->d_name, keep)))
 			continue;
 		snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
 		unlink(path);
@@ -7595,10 +7808,14 @@ static const char *up_blocked(bool net, char *buf, size_t n)
 		return buf;
 	}
 	up_path(path, sizeof path, g_up_rel.file);
-	if (up_file_size(path) != g_up_rel.size && statvfs(P_CARD, &vf) == 0 &&
-	    (long long)vf.f_bavail * (long long)vf.f_frsize < g_up_rel.size + (1 << 20)) {
-		snprintf(buf, n, "Needs %lld MB free on the card", (g_up_rel.size >> 20) + 1);
-		return buf;
+	if (statvfs(P_CARD, &vf) == 0) {
+		long long need = update_room_needed(g_up_rel.size);
+
+		if (up_file_size(path) == g_up_rel.size) need -= g_up_rel.size;
+		if ((long long)vf.f_bavail * (long long)vf.f_frsize < need) {
+			snprintf(buf, n, "Needs %lld MB free on the card", (need >> 20) + 1);
+			return buf;
+		}
 	}
 	return NULL;
 }
@@ -7622,7 +7839,7 @@ static bool up_confirm(app *a, const char *heading)
 {
 	menu_row rows[] = {
 		MENU_NOTE("The device downloads it,"),
-		MENU_NOTE("then restarts to update."),
+		MENU_NOTE("then restarts TortOS to update."),
 		MENU_NOTE("Games and saves stay."),
 		MENU_HR,
 		{ "Update now", NULL, true },
@@ -7642,10 +7859,11 @@ static bool up_confirm(app *a, const char *heading)
 	}
 }
 
-/* The request written, then init told. Init stops everything, this process
- * with it, so returning at all means it didn't happen: the request goes, and
- * the reason is left in note. */
-static void up_handoff(app *a, const char *heading, char *note, size_t n)
+/* The request written, then TortOS ends: launch.sh finds the request and
+ * the unpacked files and puts them in place before it starts TortOS again
+ * (plat_update_handoff). True when TortOS is on its way out; false, with the
+ * reason in note, when it isn't, and the request is gone again. */
+static bool up_handoff(app *a, const char *heading, char *note, size_t n)
 {
 	menu_row rows[] = {
 		{ "Restarting to update...", NULL, false },
@@ -7655,33 +7873,30 @@ static void up_handoff(app *a, const char *heading, char *note, size_t n)
 	char path[CFG_STR * 3];
 	bool charging = false, readable;
 	int pct = 0;
-	unsigned t0;
 
 	readable = plat_battery(&pct, &charging);
 	if (!update_battery_ok(readable, charging, pct)) {
 		snprintf(note, n, "Plug in or charge above %d%%", UPDATE_BATTERY_MIN_PCT);
-		return;
+		return false;
 	}
 	up_path(path, sizeof path, "request");
 	if (!update_request_write(path, plat_device_name(), &g_up_rel)) {
 		snprintf(note, n, "Couldn't write to the card");
-		return;
+		return false;
 	}
 	up_draw(a, heading, rows, 3, -1);
-	fprintf(stderr, "update: handing over to the updater for %s\n", g_up_rel.file);
+	fprintf(stderr, "update: handing over to launch.sh for %s\n", g_up_rel.version);
 	if (!plat_update_handoff()) {
 		unlink(path);
-		fprintf(stderr, "update: no updater on this system\n");
+		fprintf(stderr, "update: this system can't update itself\n");
 		snprintf(note, n, "This system can't update itself");
-		return;
+		return false;
 	}
-	for (t0 = plat_now_ms(); plat_now_ms() - t0 < 60000; ) {
-		up_draw(a, heading, rows, 3, -1);
-		SDL_Delay(100);
-	}
-	unlink(path);
-	fprintf(stderr, "update: init never stopped TortOS\n");
-	snprintf(note, n, "The restart didn't happen");
+	sync();
+	remember_place(a);
+	place_keep(true);
+	a->running = false;
+	return true;
 }
 
 static void update_screen(app *a)
@@ -7689,12 +7904,14 @@ static void update_screen(app *a)
 	static uint8_t chunk[1 << 20];
 	char head[48], latest[40], action[48], size[40], note[64] = "", blocked_buf[64];
 	char why[160], path[CFG_STR * 3], part[CFG_STR * 3 + 8], cache[CFG_STR * 2];
+	char stage[CFG_STR * 3];
 	const char *device = plat_device_name();
 	up_phase phase = UP_IDLE;
 	bool asked = false, failed = false, done = false;
 	unsigned asked_at = 0;
-	long long hashed = 0;
+	long long hashed = 0, unpacked = 0;
 	int fd = -1;
+	zipx *zx = NULL;
 	sha256 h;
 
 	upbg_abandon();     /* the shelf's check, if it is asking: this screen asks */
@@ -7711,7 +7928,7 @@ static void update_screen(app *a)
 	while (!done && !want_quit && a->running) {
 		unsigned now = plat_now_ms();
 		bool net = menu_wifi(NULL, 0) == WIFI_CONNECTED;
-		bool busy = phase == UP_SUMS || phase == UP_DOWNLOADING || phase == UP_VERIFYING;
+		bool busy = phase == UP_DOWNLOADING || phase == UP_VERIFYING || phase == UP_UNPACKING;
 		menu_row rows[8];
 		const char *blocked = NULL;
 		int n = 0, sel = -1;
@@ -7719,6 +7936,7 @@ static void update_screen(app *a)
 		snprintf(head, sizeof head, "Update to %s", g_up_rel.version);
 		up_path(path, sizeof path, g_up_rel.file);
 		snprintf(part, sizeof part, "%s.part", path);
+		up_path(stage, sizeof stage, "stage");
 
 		/* ---- the work, a step a frame ---- */
 		if (phase == UP_CHECKING) {
@@ -7756,7 +7974,7 @@ static void update_screen(app *a)
 					phase = UP_IDLE;
 				}
 			}
-		} else if (phase == UP_SUMS || phase == UP_DOWNLOADING) {
+		} else if (phase == UP_DOWNLOADING) {
 			int got = net_async_poll();
 
 			a->idle.since_ms = now;          /* Auto Off waits for a download */
@@ -7766,44 +7984,20 @@ static void update_screen(app *a)
 				        net_async_exit(), net_async_http());
 				snprintf(note, sizeof note, "The download stopped");
 				phase = UP_IDLE;
-			} else if (got == 1 && phase == UP_SUMS) {
-				size_t len = 0;
-				char *sums = up_slurp(UP_SUMS_TMP, 64 * 1024, &len);
-				char hex[65] = "";
-				uint8_t digest[32];
-
-				if (sums) {
-					sha256_start(&h);
-					sha256_add(&h, sums, len);
-					sha256_finish(&h, digest, hex);
-				}
-				unlink(UP_SUMS_TMP);
-				if (!sums || strcmp(hex, g_up_rel.sums_sha256) ||
-				    !update_sums_list(sums, len, g_up_rel.file, g_up_rel.sha256)) {
-					fprintf(stderr, "update: SHA256SUMS doesn't match the release\n");
-					snprintf(note, sizeof note, "The release's checksums don't match");
+			} else if (got == 1) {
+				if (up_file_size(path) != g_up_rel.size) {
+					fprintf(stderr, "update: the download is %lld bytes, not %lld\n",
+					        up_file_size(path), g_up_rel.size);
+					unlink(path);
+					snprintf(note, sizeof note, "The download didn't match");
 					phase = UP_IDLE;
-				} else if (up_file_size(path) == g_up_rel.size) {
-					phase = UP_VERIFYING;    /* downloaded before: check it again */
-				} else if (net_get_async(g_up_rel.url, path, 3600)) {
-					phase = UP_DOWNLOADING;
 				} else {
-					snprintf(note, sizeof note, "The download couldn't start");
-					phase = UP_IDLE;
-				}
-				free(sums);
-				if (phase == UP_VERIFYING) {
 					fd = open(path, O_RDONLY | O_CLOEXEC);
 					sha256_start(&h);
 					hashed = 0;
-					if (fd < 0) { snprintf(note, sizeof note, "The download stopped"); phase = UP_IDLE; }
+					phase = fd >= 0 ? UP_VERIFYING : UP_IDLE;
+					if (fd < 0) snprintf(note, sizeof note, "The download stopped");
 				}
-			} else if (got == 1) {
-				fd = open(path, O_RDONLY | O_CLOEXEC);
-				sha256_start(&h);
-				hashed = 0;
-				phase = fd >= 0 ? UP_VERIFYING : UP_IDLE;
-				if (fd < 0) snprintf(note, sizeof note, "The download stopped");
 			}
 		} else if (phase == UP_VERIFYING) {
 			unsigned until = now + 25;
@@ -7818,24 +8012,67 @@ static void update_screen(app *a)
 			if (got <= 0) {
 				uint8_t digest[32];
 				char hex[65];
+				struct statvfs vf;
 
 				close(fd);
 				fd = -1;
 				sha256_finish(&h, digest, hex);
+				phase = UP_IDLE;
 				if (got < 0 || hashed != g_up_rel.size || strcmp(hex, g_up_rel.sha256)) {
 					fprintf(stderr, "update: the download doesn't match: %lld bytes, %s\n",
 					        hashed, hex);
 					unlink(path);
 					snprintf(note, sizeof note, "The download didn't match");
-					phase = UP_IDLE;
+				} else if (!(zx = zipx_open(path, why, sizeof why))) {
+					fprintf(stderr, "update: %s won't unpack: %s\n", g_up_rel.file, why);
+					unlink(path);
+					snprintf(note, sizeof note, "The download won't unpack");
+				} else if (statvfs(P_CARD, &vf) == 0 &&
+				           (long long)vf.f_bavail * (long long)vf.f_frsize <
+				           zipx_total(zx) + (8LL << 20)) {
+					snprintf(note, sizeof note, "Needs %lld MB free on the card",
+					         ((zipx_total(zx) + (8LL << 20)) >> 20) + 1);
+					zipx_close(zx);
+					zx = NULL;
 				} else {
-					fprintf(stderr, "update: %s matches both SHA-256s\n", g_up_rel.file);
-					phase = UP_IDLE;
-					up_handoff(a, head, note, sizeof note);
+					fprintf(stderr, "update: %s matches its SHA-256; unpacking %d files, %lld bytes\n",
+					        g_up_rel.file, zipx_count(zx), zipx_total(zx));
+					zipx_rmtree(stage);
+					if (mkdir(stage, 0755) != 0) {
+						snprintf(note, sizeof note, "Couldn't write to the card");
+						zipx_close(zx);
+						zx = NULL;
+					} else {
+						unpacked = 0;
+						phase = UP_UNPACKING;
+					}
+				}
+			}
+		} else if (phase == UP_UNPACKING) {
+			int r = 1;
+			unsigned until = now + 25;
+
+			a->idle.since_ms = now;
+			while (r == 1 && plat_now_ms() < until)
+				r = zipx_step(zx, stage, 256 * 1024, &unpacked, why, sizeof why);
+			if (r != 1) {
+				zipx_close(zx);
+				zx = NULL;
+				phase = UP_IDLE;
+				if (r < 0) {
+					fprintf(stderr, "update: unpacking stopped: %s\n", why);
+					zipx_rmtree(stage);
+					snprintf(note, sizeof note, "Unpacking stopped");
+				} else {
+					sync();
+					unlink(path);       /* unpacked: its room goes back */
+					fprintf(stderr, "update: unpacked into %s\n", stage);
+					if (up_handoff(a, head, note, sizeof note)) return;
+					zipx_rmtree(stage);
 				}
 			}
 		}
-		busy = phase == UP_SUMS || phase == UP_DOWNLOADING || phase == UP_VERIFYING;
+		busy = phase == UP_DOWNLOADING || phase == UP_VERIFYING || phase == UP_UNPACKING;
 
 		/* ---- the rows ---- */
 		if (phase == UP_CHECKING) {
@@ -7847,7 +8084,11 @@ static void update_screen(app *a)
 			if (have < 0) have = 0;
 			if (phase == UP_VERIFYING) {
 				rows[n++] = (menu_row){ "Checking the download", "", false };
-				menu_bar_fill(1.0f);
+				menu_bar_fill(g_up_rel.size > 0 ? (float)hashed / (float)g_up_rel.size : 1.0f);
+			} else if (phase == UP_UNPACKING) {
+				rows[n++] = (menu_row){ "Unpacking", "", false };
+				menu_bar_fill(zx && zipx_total(zx) > 0
+				              ? (float)unpacked / (float)zipx_total(zx) : 1.0f);
 			} else {
 				snprintf(size, sizeof size, "%lld / %lld MB", (have + (1 << 19)) >> 20,
 				         (g_up_rel.size + (1 << 19)) >> 20);
@@ -7895,9 +8136,10 @@ static void update_screen(app *a)
 		    (busy && (a->in.pressed[IN_BACK] || a->in.pressed[IN_MENU]))) {
 			bool leave = !(busy && (a->in.pressed[IN_BACK] || a->in.pressed[IN_MENU]));
 
-			if (phase == UP_CHECKING || phase == UP_SUMS || phase == UP_DOWNLOADING)
+			if (phase == UP_CHECKING || phase == UP_DOWNLOADING)
 				net_async_abort();
 			if (fd >= 0) { close(fd); fd = -1; }
+			if (zx) { zipx_close(zx); zx = NULL; zipx_rmtree(stage); }
 			unlink(part);
 			if (busy) fprintf(stderr, "update: stopped by the player\n");
 			phase = UP_IDLE;
@@ -7922,8 +8164,19 @@ static void update_screen(app *a)
 				up_path(path, sizeof path, "");
 				mkdir(path, 0755);
 				up_tidy(g_up_rel.file);
-				if (net_get_async(g_up_rel.sums_url, UP_SUMS_TMP, 30)) phase = UP_SUMS;
-				else snprintf(note, sizeof note, "The download couldn't start");
+				up_path(path, sizeof path, g_up_rel.file);
+				if (up_file_size(path) == g_up_rel.size) {
+					/* downloaded before: check it again */
+					fd = open(path, O_RDONLY | O_CLOEXEC);
+					sha256_start(&h);
+					hashed = 0;
+					if (fd >= 0) phase = UP_VERIFYING;
+					else snprintf(note, sizeof note, "The download stopped");
+				} else if (net_get_async(g_up_rel.url, path, 3600)) {
+					phase = UP_DOWNLOADING;
+				} else {
+					snprintf(note, sizeof note, "The download couldn't start");
+				}
 			}
 		}
 		if (in_repeat(&a->in, IN_VOLUP))    plat_volume_nudge(+1);
@@ -7932,7 +8185,7 @@ static void update_screen(app *a)
 		if (in_repeat(&a->in, IN_BRIGHTDN)) plat_brightness_nudge(-1);
 
 		up_draw(a, busy ? head : "System Update", rows, n, sel);
-		SDL_Delay(phase == UP_VERIFYING ? 1 : 8);
+		SDL_Delay(phase == UP_VERIFYING || phase == UP_UNPACKING ? 1 : 8);
 	}
 }
 
@@ -7976,15 +8229,20 @@ static void update_after_start(app *a)
 
 		if (res == UPDATE_RESULT_DONE) {
 			heading = "Updated";
-			snprintf(now, sizeof now, "TortOS is now %s", detail);
+			snprintf(now, sizeof now, "TortOSXX is now %s", detail);
 			rows[n++] = MENU_NOTE(now);
 		} else if (res == UPDATE_RESULT_UNTOUCHED) {
 			rows[n++] = MENU_NOTE("Nothing was changed.");
 			rows[n++] = MENU_NOTE("Try again from System Update.");
+		} else if (res == UPDATE_RESULT_ROLLED_BACK) {
+			heading = "The update didn't start";
+			snprintf(now, sizeof now, "TortOS %s is back.", TORTOS_VERSION);
+			rows[n++] = MENU_NOTE(now);
+			rows[n++] = MENU_NOTE("Nothing on the card was lost.");
 		} else {
 			rows[n++] = MENU_NOTE("It stopped while writing.");
 			rows[n++] = MENU_NOTE("If anything seems wrong,");
-			rows[n++] = MENU_NOTE("use TortOS Installer's Update.");
+			rows[n++] = MENU_NOTE("unzip the release onto the card.");
 		}
 		rows[n++] = MENU_RULE;
 		rows[n++] = MENU_NOTE("A: OK");
@@ -8003,7 +8261,7 @@ static void update_after_start(app *a)
 static void about_screen(app *a)
 {
 	char ver[48], addr[80], batt[32], up[48];
-	menu_row rows[4];
+	menu_row rows[5];
 	char ssid[WIFI_SSID_MAX], ip[64];
 	int pct = 0;
 	bool charging = false;
@@ -8037,9 +8295,10 @@ static void about_screen(app *a)
 		snprintf(up, sizeof up, "%uh %02um", secs / 3600, (secs / 60) % 60);
 
 		rows[0] = (menu_row){ "Version",   ver,  false };
-		rows[1] = (menu_row){ "Address",   addr, false };
-		rows[2] = (menu_row){ "Battery",   batt, false };
-		rows[3] = (menu_row){ "Awake for", up,   false };
+		rows[1] = (menu_row){ "Device",    plat_device_label(), false };
+		rows[2] = (menu_row){ "Address",   addr, false };
+		rows[3] = (menu_row){ "Battery",   batt, false };
+		rows[4] = (menu_row){ "Awake for", up,   false };
 
 		plat_input_poll(&a->in);
 		if (a->in.quit_requested) { a->running = false; return; }
@@ -8058,7 +8317,7 @@ static void about_screen(app *a)
 		SDL_SetRenderDrawBlendMode(a->r, SDL_BLENDMODE_BLEND);
 		SDL_SetRenderDrawColor(a->r, 0, 0, 0, 120);
 		SDL_RenderFillRect(a->r, NULL);
-		menu_draw(a, "About TortOS", rows, 4, -1, menu_std_width(a), MENU_ACCENT);
+		menu_draw(a, "About TortOS", rows, 5, -1, menu_std_width(a), MENU_ACCENT);
 		plat_draw_osd(a->r);
 		plat_present();
 		SDL_Delay(8);
@@ -8502,6 +8761,13 @@ static menu_result sysmenu_key(app *a, void *ctx, in_button key, int sel)
 		sel = sel >= 0 && sel < n ? (int)ids[sel] : PM_ROWS;
 	}
 
+	/* The top level: a submenu row opens that submenu (tortos_menu_for). */
+	if (sel >= PM_G_AUDIO && sel <= PM_G_SYSTEM) {
+		if (key != IN_ACCEPT) return MENU_STAY;
+		g_pm_pick = sel - PM_G_AUDIO + 1;
+		return MENU_DONE;
+	}
+
 	/* Auto Off, on the left/right idiom Display mode uses. */
 	if (d && sel == PM_SLEEP) {
 		int k, at = 0;
@@ -8585,6 +8851,16 @@ static menu_result sysmenu_key(app *a, void *ctx, in_button key, int sel)
 	case PM_CLOCK:        clock_screen(a); break;
 	case PM_STATS:        if (stats_screen(a)) return MENU_DONE; break;
 	case PM_CONTROLS:     controls_screen(a); break;
+	case PM_USB: {
+		/* USB drive mode, live: launch.sh sees the flag when this process
+		 * exits and hands the card to the PC (usb-mode.sh). */
+		FILE *f;
+		if ((f = fopen("/tmp/tortos_usbmode", "w"))) fclose(f);
+		remember_place(a);
+		place_keep(true);
+		a->running = false;
+		return MENU_DONE;
+	}
 	case PM_UPDATE:       update_screen(a); break;
 	case PM_ABOUT:        about_screen(a); break;
 	default: break;
@@ -8609,7 +8885,24 @@ static void tortos_menu_for(app *a, int screen)
 		.follow_tint = screen != SCREEN_SYSTEMS,
 	};
 
-	menu_run(a, &st, sysmenu_build, sysmenu_key, &c);
+	if (screen != SCREEN_SYSTEMS) {
+		menu_run(a, &st, sysmenu_build, sysmenu_key, &c);
+		return;
+	}
+	/* Audio, Theme, Tools, System: a level of four, each its own list. Back
+	 * from a list returns to the four; back from the four closes. */
+	for (;;) {
+		menu_exit ex;
+
+		g_pm_group = 0;
+		g_pm_pick = 0;
+		menu_run(a, &st, sysmenu_build, sysmenu_key, &c);
+		if (!g_pm_pick || !a->running) break;
+		g_pm_group = g_pm_pick;
+		ex = menu_run(a, &st, sysmenu_build, sysmenu_key, &c);
+		g_pm_group = 0;
+		if (ex != MENU_LEFT_BACK || !a->running) break;
+	}
 }
 
 static void tortos_menu(app *a)
@@ -8701,7 +8994,7 @@ typedef struct {
 
 /* Drawing only, so one frame of it can be rendered by --shot without a game
  * running or a device in hand. */
-static void slot_draw(app *a, const slot_view *sv, int sel)
+static void slot_draw_staged(app *a, const slot_view *sv, int sel)
 {
 	/* `area` is the layout slot the picture is fitted into; nothing is ever
 	 * drawn to it. The border is the picture's own edge in the system's
@@ -8791,6 +9084,13 @@ static void slot_draw(app *a, const slot_view *sv, int sel)
 			ui_round_rect(a->r, &d, r2 / 2, c);
 		}
 	}
+}
+
+static void slot_draw(app *a, const slot_view *sv, int sel)
+{
+	stage_on(a);
+	slot_draw_staged(a, sv, sel);
+	stage_off(a);
 }
 
 /* Returns the chosen slot (SLOT_AUTO, or 1..GM_SLOTS) or 0 for backed out. */
@@ -8921,8 +9221,28 @@ static void gm_cycle_display(app *a, int d)
 
 	v->dmode = (v->dmode + d + DMODE_COUNT) % DMODE_COUNT;
 	display_save(a);
-	plat_resident_line("SETDISPLAY\tmode=%s", DMODES[v->dmode].name);
+	send_display(a, (int)(v - a->view));
 	plat_resident_sync_rect(150);
+}
+
+static void gm_cycle_filter(app *a, int d)
+{
+	sysview *v = owner_view(a);
+
+	v->dfx = (v->dfx + d + DFX_COUNT) % DFX_COUNT;
+	display_save(a);
+	send_display(a, (int)(v - a->view));
+}
+
+static void gm_toggle_bezel(app *a)
+{
+	sysview *v = owner_view(a);
+	char png[512];
+
+	if (!bezel_png(a, (int)(v - a->view), png, sizeof png)) return;
+	v->bezel = !v->bezel;
+	display_save(a);
+	send_display(a, (int)(v - a->view));
 }
 
 /* What the in-game menu needs from the app, handed to gm_rows to become rows.
@@ -8935,6 +9255,13 @@ static int gm_build(app *a, menu_row *out, gm_bufs *b)
 	 * shelf's own view is FAV's, which nobody sets, so the row read
 	 * "Stretch" whatever the game was playing at (TortOS#76) */
 	u.dmode  = DMODES[owner_view(a)->dmode].label;
+	u.dfx    = DFX[owner_view(a)->dfx].label;
+	{
+		char png[512];
+		sysview *ov = owner_view(a);
+		u.has_bezel = bezel_png(a, (int)(ov - a->view), png, sizeof png);
+		u.bezel = !u.has_bezel ? "no file" : ov->bezel ? "On" : "Off";
+	}
 	u.earned = chv_earned();
 	u.total  = chv_count();
 	return gm_rows(&u, out, b);
@@ -11460,6 +11787,12 @@ static int gm_width(app *a)
 		mw = menu_measure(rows, GM_ROWS, NULL);
 		if (mw > w) w = mw;
 	}
+	for (k = 0; k < DFX_COUNT; k++) {
+		int mw;
+		rows[GM_FILTER].value = DFX[k].label;
+		mw = menu_measure(rows, GM_ROWS, NULL);
+		if (mw > w) w = mw;
+	}
 	return w;
 }
 
@@ -11478,9 +11811,10 @@ static int gm_menu_build(void *ctx, menu_row *rows, int max,
 {
 	gm_ctx *c = ctx;
 
-	(void)max;
 	*heading = NULL;       /* no title: the game behind it is the title */
-	return gm_build(c->a, rows, &c->bufs);
+	{
+		return gm_build(c->a, rows, &c->bufs);
+	}
 }
 
 /* The paused game, not the shelf. Diatom reports its rect with every DISPLAY
@@ -11497,8 +11831,11 @@ static void gm_backdrop(app *a, void *ctx)
 	SDL_RenderFillRect(a->r, NULL);
 	/* The low-battery disc, as on the shelf: this menu is drawn by this
 	 * process, so it is drawn here; in the game Diatom draws it. This loop
-	 * draws every frame, so the blink needs nothing more. */
+	 * draws every frame, so the blink needs nothing more. The gauge is not
+	 * drawn here: Diatom never repaints the borders, so it stayed over the game. */
+	g_gauge_off = true;
 	draw_battery_dot(a->r);
+	g_gauge_off = false;
 }
 
 /* Power here stops the GAME. The device is not going anywhere, and the wait
@@ -11523,6 +11860,14 @@ static menu_result gm_key(app *a, void *ctx, in_button key, int sel)
 	 * into it. */
 	if (sel == GM_DISPLAY && (key == IN_LEFT || key == IN_RIGHT)) {
 		gm_cycle_display(a, key == IN_RIGHT ? 1 : -1);
+		return MENU_STAY;
+	}
+	if (sel == GM_FILTER && (key == IN_LEFT || key == IN_RIGHT)) {
+		gm_cycle_filter(a, key == IN_RIGHT ? 1 : -1);
+		return MENU_STAY;
+	}
+	if (sel == GM_BEZEL && (key == IN_LEFT || key == IN_RIGHT)) {
+		gm_toggle_bezel(a);
 		return MENU_STAY;
 	}
 	if (key != IN_ACCEPT) return MENU_STAY;
@@ -11567,8 +11912,17 @@ static menu_result gm_key(app *a, void *ctx, in_button key, int sel)
 	case GM_DISPLAY:
 		gm_cycle_display(a, +1);
 		break;
+	case GM_FILTER:
+		gm_cycle_filter(a, +1);
+		break;
+	case GM_BEZEL:
+		gm_toggle_bezel(a);
+		break;
 	case GM_CHEEVOS:
 		cheevos_screen(a, c->bg, false);
+		break;
+	case GM_MUSE:
+		muse_open(a, NULL, NULL);
 		break;
 	case GM_RESET:
 		plat_resident_line("RESET");
@@ -11858,7 +12212,11 @@ static void launch(app *a)
 	/* Read and cleared together. Leaving it set would have the NEXT game
 	 * launched in this session open with its menu up too, which is the sort
 	 * of thing that looks like a haunting rather than a bug. */
+#ifdef TORTOS_RESUME_DIRECT
+	want_menu = false;
+#else
 	want_menu = a->resume_menu;
+#endif
 	a->resume_menu = false;
 
 	/* Whether this game should be heard - quiet while Muse plays, Diatom's
@@ -11905,8 +12263,7 @@ static void launch(app *a)
 			 * a system that has never been set would otherwise inherit
 			 * whatever the previous one chose. Ordered on the same socket, so
 			 * it lands before the first frame. */
-			plat_resident_line("SETDISPLAY\tmode=%s",
-			                   DMODES[a->view[o].dmode].name);
+			send_display(a, o);
 
 			/* Auto Off. Out here rather than inside the chv_load branch
 			 * above, which is where the first version put it and is the same
@@ -12128,6 +12485,16 @@ static void launch(app *a)
 	/* Power was pressed during the game. The emulator no longer handles that
 	 * key itself, so the press arrived here. */
 	if (plat_run_power_pressed()) { power_off(a); return; }
+	/* The game was ended for an HDMI cable, its state saved as at a power
+	 * press. The marker stays, so TortOS comes back on the other screen
+	 * straight into it, as it does after a power-off. */
+	if (plat_hdmi_pending()) {
+		FILE *f = fopen(TORTOS_HDMI_FLAG, "w");
+		if (f) fclose(f);
+		fprintf(stderr, "hdmi: the game saved; TortOS starts again on the other screen\n");
+		a->running = false;
+		return;
+	}
 
 	/* Past both power checks, so this is a real return to the shelf rather
 	 * than a shutdown. Everything above leaves the marker standing, which is
@@ -13836,6 +14203,11 @@ int main(int argc, char *argv[])
 			if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9')
 				shot_menu_sel = atoi(argv[++i]);
 		}
+		/* --group N: inside one of the TortOS menu's submenus (1 Audio,
+		 * 2 Theme, 3 Tools, 4 System), for --menu on the systems row. */
+		else if (!strcmp(argv[i], "--group") && i + 1 < argc) {
+			g_pm_group = atoi(argv[++i]);
+		}
 		/* --slots <sel> [aspect] draws one frame of the save/load carousel
 		 * over synthetic frames, which is the only way to look at it without
 		 * a game running on a device. */
@@ -13915,6 +14287,12 @@ int main(int argc, char *argv[])
 				shot_slot_aspect = (float)atof(argv[++i]);
 		}
 	}
+	/* For launch.sh, which moves the picture between the panel and a TV while
+	 * nothing is drawing: before TortOS starts, and between two runs of it.
+	 * Nothing else is set up for these. */
+	if (argc > 1 && (!strcmp(argv[1], "--hdmi-pending") || !strcmp(argv[1], "--hdmi-sync")))
+		return plat_hdmi_cli(argv[1]);
+
 	/* --wifi prints what the radio can see and exits. The wifi module talks
 	 * to firmware that only exists on the device, so it cannot be exercised
 	 * from the host at all, and a flag that reports its view is the cheapest
@@ -13964,7 +14342,7 @@ int main(int argc, char *argv[])
 		db *target;
 
 		if (!eq || eq == argv[2]) {
-			fprintf(stderr, "usage: tortos.elf --set key=value\n");
+			fprintf(stderr, "usage: tortosxx.elf --set key=value\n");
 			return 2;
 		}
 		snprintf(key, sizeof key, "%.*s", (int)(eq - argv[2]), argv[2]);
@@ -14244,6 +14622,7 @@ int main(int argc, char *argv[])
 		chv_earned_load();
 		plat_resident_on_unlock(on_cheevo_unlocked);
 		plat_resident_on_speed(on_speed);
+		plat_resident_on_save_failed(on_save_failed);
 		plat_resident_on_tick(on_game_tick);
 		plat_resident_on_battery_empty(battery_empty);
 
@@ -14537,6 +14916,13 @@ int main(int argc, char *argv[])
 	while (a.running) {
 		plat_input_poll(&a.in);
 		if (a.in.quit_requested || want_quit) break;
+		/* An HDMI cable in or out: end here, and launch.sh moves the picture
+		 * and starts TortOS again on the other screen. */
+		if (plat_hdmi_pending()) {
+			FILE *f = fopen(TORTOS_HDMI_FLAG, "w");
+			if (f) fclose(f);
+			break;
+		}
 
 		/* Followed here as well as during a game. Diatom is resident and takes
 		 * SETAUDIO while idle, so a cable plugged in at the shelf moves the

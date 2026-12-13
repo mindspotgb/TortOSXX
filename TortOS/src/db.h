@@ -122,7 +122,7 @@ db  *db_dev(void);      /* per handheld  */
 db  *db_lib(void);      /* per card      */
 
 /* --- boot.env -------------------------------------------------------------
- * launch.sh needs two values before tortos.elf exists: whether each radio
+ * launch.sh needs two values before tortosxx.elf exists: whether each radio
  * should come up. It is POSIX shell with busybox sed, and there is no sqlite3 binary
  * on the device, so it cannot read a database.
  *

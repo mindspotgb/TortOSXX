@@ -482,7 +482,9 @@ static void usage(void)
 
 static const char *filter_name(diatom_filter f)
 {
-	return f == DIATOM_FILTER_SHARP ? "sharp" : "nearest";
+	static const char *n[DIATOM_FILTER_COUNT] = {
+		"nearest", "sharp", "scanlines", "lcd", "dots" };
+	return (unsigned)f < DIATOM_FILTER_COUNT ? n[f] : "nearest";
 }
 
 static void apply_display(int mode, diatom_filter filter)
@@ -1014,8 +1016,10 @@ static void display_set(const diatom_msg *m)
 		mode = i;
 	}
 	if (m->dfilter[0]) {
-		if      (!strcmp(m->dfilter, "nearest")) filter = DIATOM_FILTER_NEAREST;
-		else if (!strcmp(m->dfilter, "sharp"))   filter = DIATOM_FILTER_SHARP;
+		int k;
+		for (k = 0; k < DIATOM_FILTER_COUNT; k++)
+			if (!strcmp(m->dfilter, filter_name((diatom_filter)k))) break;
+		if (k < DIATOM_FILTER_COUNT) filter = (diatom_filter)k;
 		else {
 			diatom_proto_send("ERROR\tcode=bad_display\tmsg=%s", m->dfilter);
 			return;
@@ -1024,6 +1028,8 @@ static void display_set(const diatom_msg *m)
 	/* Both fields validated before either is applied, for the same reason
 	 * SETMAP is all-or-nothing: a half-applied setting is one nobody asked
 	 * for and neither side believes in. */
+	if (m->path[0])
+		diatom_port_bezel(strcmp(m->path, "none") ? m->path : NULL);
 	apply_display(mode, filter);
 }
 
@@ -1444,7 +1450,9 @@ static int run_session_inner(const diatom_session *sn)
 		 * what presenting costs, whichever comes first. The present cost is the
 		 * running average, so a cheaper display mode buys speed by itself. */
 		const bool fast = g_speed > 1;
-		const int periods = fast ? 2 : 1;
+		/* One present per `speed` periods: at 4x the panel shows 15 fps and
+		 * the core gets nearly all of four refreshes. */
+		const int periods = fast ? g_speed : 1;
 		/* Fast, at the top clock; see diatom_port_fast_clock. */
 		diatom_port_fast_clock(fast);
 		const uint64_t batch_t0 = diatom_port_now_us();
@@ -1587,7 +1595,8 @@ static int run_session_inner(const diatom_session *sn)
 			diatom_port_present(g_frame_fresh ? g_frame : NULL,
 			                    g_frame_w, g_frame_h, g_frame_pitch,
 			                    g_policy.pixfmt, g_dst,
-			                    g_filter);
+			                    g_speed > 1 && g_filter >= DIATOM_FILTER_SCANLINES
+			                        ? DIATOM_FILTER_NEAREST : g_filter);
 			g_present_us += diatom_port_now_us() - p0;
 			g_present_frames++;
 		}

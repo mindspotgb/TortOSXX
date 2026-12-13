@@ -33,7 +33,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifndef WPA_CLI
 #define WPA_CLI  "/usr/sbin/wpa_cli"
+#endif
+#ifndef WIFI_SERVICE
+#define WIFI_SERVICE "/etc/init.d/wpa_supplicant"
+#endif
 #define WPA_SOCK "/var/run/wpa_supplicant"   /* wpa_supplicant's own default */
 #define WLAN     "wlan0"
 
@@ -133,7 +138,7 @@ bool wifi_up(void)
 	    strstr(out, "PONG")) return true;
 
 	{
-		char *argv[] = { (char *)"/etc/init.d/wpa_supplicant",
+		char *argv[] = { (char *)WIFI_SERVICE,
 		                 (char *)"start", NULL };
 		run(argv, NULL, 0);
 	}
@@ -150,7 +155,7 @@ bool wifi_up(void)
 
 void wifi_down(void)
 {
-	char *argv[] = { (char *)"/etc/init.d/wpa_supplicant",
+	char *argv[] = { (char *)WIFI_SERVICE,
 	                 (char *)"stop", NULL };
 	run(argv, NULL, 0);
 }

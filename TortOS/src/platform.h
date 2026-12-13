@@ -15,17 +15,25 @@
  * device file, src/device/<name>.c, chosen by DEVICE= at build time (the
  * Brick's is brick.c). device.h is the seam between those two halves. */
 
-#define TORTOS_SCREEN_W 1024
-#define TORTOS_SCREEN_H 768
+/* The screen TortOS draws, in its own pixels: 1024x768 on a 640x480 panel,
+ * and the same density on the others (1152x768 on 720x480, 1024x1024 on
+ * 720x720), set by the device file in plat_video_init before anything is
+ * drawn. Not constants any more: nothing may size a static array by them. */
+extern int tortos_screen_w, tortos_screen_h;
+#define TORTOS_SCREEN_W tortos_screen_w
+#define TORTOS_SCREEN_H tortos_screen_h
 
 /* launch.sh polls for this and powers the device down when it appears. */
 #define TORTOS_POWEROFF_FLAG "/tmp/tortos_poweroff"
+#define TORTOS_HDMI_FLAG     "/tmp/tortos_hdmi"
+/* And restarts itself to put an update in place (plat_update_handoff). */
+#define TORTOS_UPDATE_FLAG   "/tmp/tortos_update"
 
 /* Overridable at runtime so the launcher can be pointed at a test tree. */
 extern const char *P_ROOT;     /* /mnt/SDCARD/TortOS      */
 extern const char *P_CARD;     /* /mnt/SDCARD             */
 extern const char *P_ROMS;     /* /mnt/SDCARD/Roms        */
-extern const char *P_USERDATA; /* /mnt/SDCARD/.userdata/brick or pixel2 */
+extern const char *P_USERDATA; /* /mnt/SDCARD/.userdata/h700 */
 extern const char *P_SHARED;   /* /mnt/SDCARD/.userdata/shared */
 extern const char *P_WEB;      /* /mnt/SDCARD/TortOS/res/web - Hare's page */
 extern const char *P_FONT;     /* the UI typeface          */
@@ -138,6 +146,7 @@ void plat_resident_on_unlock(void (*fn)(int id));
  * step, 1 to 4: on every MENU+R1, and again when a game resumes fast. A
  * callback for the unlock's reason. NULL to stop. */
 void plat_resident_on_speed(void (*fn)(int x));
+void plat_resident_on_save_failed(void (*fn)(void));
 
 /* Called from inside plat_resident_wait roughly ten times a second, which is
  * the rate its socket poll already runs at. For work the launcher wants to do
@@ -285,10 +294,24 @@ void plat_cable_slow_charge(bool on);
  * "brick", "pixel2". */
 const char *plat_device_name(void);
 
-/* Hand the device to the updater once .update/request is written: init runs
- * the shutdown and then the updater in its place (tools/tortos-update). True
- * once init has been told; false, with nothing done, where there is no
- * updater to hand to (a system from before it, or the desktop build). */
+/* The device's name for people, as the About screen shows it. */
+const char *plat_device_label(void);
+
+/* The screen in pixels as the device is held: what a bezel is drawn for. On
+ * a TV, the TV's picture. */
+void plat_screen_size(int *w, int *h);
+
+/* An HDMI cable went in or out since the picture was placed. TortOS ends
+ * then, leaving TORTOS_HDMI_FLAG; launch.sh moves the picture and starts it
+ * again, back into the game if one was being played. */
+bool plat_hdmi_pending(void);
+/* tortosxx.elf --hdmi-pending and --hdmi-sync, for launch.sh. */
+int plat_hdmi_cli(const char *what);
+
+/* Hand over to launch.sh once .update/request is written and the release
+ * unpacked into .update/stage/: true once TORTOS_UPDATE_FLAG is left, and the
+ * caller then ends TortOS. False, with nothing done, where launch.sh has no
+ * update-apply.sh beside it, or on the desktop build. */
 bool plat_update_handoff(void);
 /* kind: 1 = brightness, 2 = volume */
 void plat_osd_show(int kind, int val, int max);

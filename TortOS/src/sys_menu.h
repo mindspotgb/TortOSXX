@@ -39,8 +39,14 @@ typedef enum {
 	PM_STATS,
 	PM_WIFI, PM_BT, PM_AUDIO, PM_CHANNELS, PM_XFER, PM_CLOCK,
 	PM_SLEEP, PM_THEME, PM_DIR, PM_SCRAPE, PM_ACHIEVEMENTS, PM_SS,
-	PM_CONTROLS, PM_UPDATE, PM_ABOUT, PM_ROWS
+	PM_CONTROLS, PM_UPDATE, PM_USB, PM_ABOUT,
+	/* The four submenus the top level shows (H700 port). */
+	PM_G_AUDIO, PM_G_THEME, PM_G_TOOLS, PM_G_SYSTEM,
+	PM_ROWS
 } pm_row;
+
+/* 0: the top level (the four submenus); 1..4: inside one. */
+extern int g_pm_group;
 
 /* The system menu. Games and Core carry real values rather than invented ones,
  * because a placeholder that lies about the machine it is describing is worse
@@ -88,7 +94,7 @@ typedef enum { SMM_COUNT, SMM_SORT, SMM_LOCK, SMM_ART, SMM_RESCAN } sm_muse_row;
  * about what row 2 is. */
 int sys_menu_muse_rows(bool books, bool no_wifi, sm_muse_row *out);
 
-#define MENU_MAX_ROWS 16
+#define MENU_MAX_ROWS 24
 
 /* The array every caller declares must hold every row a build can produce, and
  * on 2026-09-16 it stopped: PM_ROWS went to 13 against a cap of 12 when the

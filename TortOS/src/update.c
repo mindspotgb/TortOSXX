@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Is there a newer TortOS, and which file is it (src/update.h). */
+/* Is there a newer TortOSXX, and which file is it (src/update.h). */
 #include "update.h"
 
 #include "atomic.h"
@@ -11,11 +11,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* A reply for the latest release is about 11 KB with five files; room for a
- * release with many more, and for the long notes some releases carry. */
+/* A reply for the latest release is about 6 KB; room for long notes (GitHub
+ * allows 125000 characters) and many files. */
 #define REPLY_MAX (256 * 1024)
-/* An image is about 40 MB; anything past this is not one of ours. */
+/* The zip is about 11 MB; anything past this is not one of ours. */
 #define IMAGE_MAX ((long long)1 << 30)
+#define NOTES_MAX (200 * 1024)
 
 static void say(char *why, size_t whyn, const char *text)
 {
@@ -45,12 +46,43 @@ static bool version_parts(const char *v, long part[4], int *count)
 	return true;
 }
 
+/* The numbers of a version, before its suffix; *suffix points at the '-', or
+ * at the end when there is none. The numbers are copied out, as
+ * version_parts reads a string to its end. */
+static bool version_split(const char *v, long part[4], int *count, const char **suffix)
+{
+	char num[24];
+	const char *dash;
+	size_t k;
+
+	if (!v) return false;
+	dash = strchr(v, '-');
+	k = dash ? (size_t)(dash - v) : strlen(v);
+	if (k == 0 || k >= sizeof num) return false;
+	memcpy(num, v, k);
+	num[k] = '\0';
+	*suffix = v + k;
+	return version_parts(num, part, count);
+}
+
+/* A release's version: numbers, then exactly UPDATE_SUFFIX. */
+static bool version_ours(const char *v)
+{
+	long part[4];
+	int  n;
+	const char *suffix;
+
+	return version_split(v, part, &n, &suffix) && !strcmp(suffix, UPDATE_SUFFIX);
+}
+
 bool update_is_newer(const char *candidate, const char *installed)
 {
 	long a[4], b[4];
 	int  na, nb;
+	const char *sa, *sb;
 
-	if (!version_parts(candidate, a, &na) || !version_parts(installed, b, &nb))
+	if (!version_ours(candidate) || !version_split(candidate, a, &na, &sa) ||
+	    !version_split(installed, b, &nb, &sb))
 		return false;
 	for (int i = 0; i < 4; i++) {
 		long x = i < na ? a[i] : 0, y = i < nb ? b[i] : 0;
@@ -129,15 +161,34 @@ static bool asset(jsv a, char *url, size_t urln, long long *size, char *sha256,
 	return true;
 }
 
+bool update_notes_sha256(const char *notes, const char *sha256)
+{
+	static const char mark[] = "**SHA-256:** `";
+	const char *p = notes;
+	int found = 0;
+
+	if (!notes || !sha256 || !is_sha256(sha256)) return false;
+	while ((p = strstr(p, mark))) {
+		char hex[65];
+
+		p += sizeof mark - 1;
+		if (strlen(p) < 65 || p[64] != '`') return false;
+		memcpy(hex, p, 64);
+		hex[64] = '\0';
+		for (int i = 0; i < 64; i++) hex[i] = (char)tolower((unsigned char)hex[i]);
+		if (!is_sha256(hex) || strcmp(hex, sha256)) return false;
+		found++;
+		p += 65;
+	}
+	return found > 0;
+}
+
 bool update_parse(const char *json, size_t len, const char *device,
                   update_release *out, char *why, size_t whyn)
 {
 	update_release r;
-	char tag[32], want[96], name[160];
-	bool image = false, sums = false;
-	long long sums_size;
-	long part[4];
-	int  parts;
+	char tag[32], want[96], name[160], *notes;
+	bool zip = false;
 	jsv  root, v, assets, it = { 0 }, a;
 
 	memset(&r, 0, sizeof r);
@@ -145,8 +196,12 @@ bool update_parse(const char *json, size_t len, const char *device,
 	if (!json || !len) { say(why, whyn, "an empty reply"); return false; }
 	root = js_root(json, len);
 	if (!member_str(root, "tag_name", tag, sizeof tag) || tag[0] != 'v' ||
-	    !version_parts(tag + 1, part, &parts)) {
+	    strlen(tag + 1) >= sizeof r.version) {
 		say(why, whyn, "no release version in the reply");
+		return false;
+	}
+	if (!version_ours(tag + 1)) {
+		say(why, whyn, "the latest release is not one for these handhelds");
 		return false;
 	}
 	if ((js_member(root, "draft", &v) && js_is_true(v)) ||
@@ -154,32 +209,34 @@ bool update_parse(const char *json, size_t len, const char *device,
 		say(why, whyn, "the latest release is a draft or a prerelease");
 		return false;
 	}
-	snprintf(r.version, sizeof r.version, "%s", tag + 1);
-	snprintf(want, sizeof want, "TortOS-v%s-%s.img.xz", r.version, device);
+	memcpy(r.version, tag + 1, strlen(tag + 1) + 1);     /* fits: checked above */
+	snprintf(want, sizeof want, "TortOSXX-%s.zip", r.version);
 	if (!js_member(root, "assets", &assets)) {
 		say(why, whyn, "the release lists no files");
 		return false;
 	}
 	while (js_next(assets, &it, &a)) {
 		if (!member_str(a, "name", name, sizeof name)) continue;
-		if (!image && !strcmp(name, want)) {
+		if (!strcmp(name, want)) {
+			if (zip) { say(why, whyn, "the release lists its zip twice"); return false; }
 			if (!asset(a, r.url, sizeof r.url, &r.size, r.sha256, why, whyn, want))
 				return false;
 			snprintf(r.file, sizeof r.file, "%s", want);
-			image = true;
-		} else if (!sums && !strcmp(name, "SHA256SUMS")) {
-			if (!asset(a, r.sums_url, sizeof r.sums_url, &sums_size, r.sums_sha256,
-			           why, whyn, "SHA256SUMS"))
-				return false;
-			sums = true;
+			zip = true;
 		}
 	}
-	if (!image) {
+	if (!zip) {
 		snprintf(name, sizeof name, "the release has no %s", want);
 		say(why, whyn, name);
 		return false;
 	}
-	if (!sums) { say(why, whyn, "the release has no SHA256SUMS"); return false; }
+	if (!(notes = malloc(NOTES_MAX))) { say(why, whyn, "out of memory"); return false; }
+	if (!member_str(root, "body", notes, NOTES_MAX) || !update_notes_sha256(notes, r.sha256)) {
+		free(notes);
+		say(why, whyn, "the release notes don't give the zip's SHA-256");
+		return false;
+	}
+	free(notes);
 	*out = r;
 	return true;
 }
@@ -193,10 +250,8 @@ bool update_cache_write(const char *path, time_t when, const char *installed,
 	fprintf(f, "checked=%lld\ninstalled=%s\nstate=%s\n", (long long)when, installed,
 	        state == UPDATE_WAITING ? "waiting" : "current");
 	if (state == UPDATE_WAITING)
-		fprintf(f, "version=%s\nfile=%s\nurl=%s\nsize=%lld\nsha256=%s\n"
-		           "sums_url=%s\nsums_sha256=%s\n",
-		        r->version, r->file, r->url, r->size, r->sha256, r->sums_url,
-		        r->sums_sha256);
+		fprintf(f, "version=%s\nfile=%s\nurl=%s\nsize=%lld\nsha256=%s\n",
+		        r->version, r->file, r->url, r->size, r->sha256);
 	return atomic_commit(f, path);
 }
 
@@ -253,9 +308,6 @@ static bool cache_read(const char *path, bool aged, time_t now, const char *inst
 		else if (!strcmp(line, "url")) copy_value(c.url, sizeof c.url, v, &fits);
 		else if (!strcmp(line, "size")) c.size = strtoll(v, NULL, 10);
 		else if (!strcmp(line, "sha256")) copy_value(c.sha256, sizeof c.sha256, v, &fits);
-		else if (!strcmp(line, "sums_url")) copy_value(c.sums_url, sizeof c.sums_url, v, &fits);
-		else if (!strcmp(line, "sums_sha256"))
-			copy_value(c.sums_sha256, sizeof c.sums_sha256, v, &fits);
 	}
 	fclose(f);
 	if (!fits || checked < 0 || strcmp(have, installed) ||
@@ -268,11 +320,9 @@ static bool cache_read(const char *path, bool aged, time_t now, const char *inst
 	if (strcmp(st, "waiting") || !update_is_newer(c.version, installed)) return false;
 	/* Kept by this file, but on a card anyone can write: held to the same
 	 * rules as a fresh reply before it can name a download. */
-	snprintf(want, sizeof want, "TortOS-v%s-", c.version);
-	if (strncmp(c.file, want, strlen(want)) || strstr(c.file, "/") ||
-	    strlen(c.file) < 8 || strcmp(c.file + strlen(c.file) - 7, ".img.xz") ||
-	    !url_ok(c.url) || !url_ok(c.sums_url) || c.size <= 0 || c.size > IMAGE_MAX ||
-	    !is_sha256(c.sha256) || !is_sha256(c.sums_sha256))
+	snprintf(want, sizeof want, "TortOSXX-%s.zip", c.version);
+	if (strcmp(c.file, want) || !url_ok(c.url) || c.size <= 0 || c.size > IMAGE_MAX ||
+	    !is_sha256(c.sha256))
 		return false;
 	*state = UPDATE_WAITING;
 	*r = c;
@@ -320,36 +370,6 @@ update_state update_check(const char *device, const char *installed,
 	return state;
 }
 
-bool update_sums_list(const char *sums, size_t len, const char *file, const char *sha256)
-{
-	const char *p = sums, *end = sums + len;
-	size_t flen = strlen(file);
-	bool found = false;
-
-	if (!is_sha256(sha256) || !flen) return false;
-	while (p < end) {
-		const char *eol = memchr(p, '\n', (size_t)(end - p)), *name;
-		size_t n;
-		char hex[65];
-
-		if (!eol) eol = end;
-		n = (size_t)(eol - p);
-		if (n > 0 && p[n - 1] == '\r') n--;
-		/* 64 hex, a space, then a space or '*' (binary mode), then the name */
-		if (n > 66 && (p[64] == ' ') && (p[65] == ' ' || p[65] == '*')) {
-			name = p + 66;
-			if ((size_t)(n - 66) == flen && !memcmp(name, file, flen)) {
-				memcpy(hex, p, 64);
-				hex[64] = '\0';
-				if (!is_sha256(hex) || strcmp(hex, sha256)) return false;
-				found = true;
-			}
-		}
-		p = eol + 1;
-	}
-	return found;
-}
-
 bool update_request_write(const char *path, const char *device, const update_release *r)
 {
 	FILE *f;
@@ -365,9 +385,10 @@ bool update_request_write(const char *path, const char *device, const update_rel
 update_result update_result_parse(const char *line, char *detail, size_t n)
 {
 	static const struct { const char *start; update_result result; } said[] = {
-		{ "updated to TortOS ", UPDATE_RESULT_DONE },
+		{ "updated to TortOSXX ", UPDATE_RESULT_DONE },
 		{ "not updated, nothing written: ", UPDATE_RESULT_UNTOUCHED },
 		{ "FAILED after writing: ", UPDATE_RESULT_FAILED },
+		{ "rolled back to ", UPDATE_RESULT_ROLLED_BACK },
 	};
 
 	if (detail && n) detail[0] = '\0';
@@ -391,6 +412,12 @@ bool update_battery_ok(bool readable, bool charging, int pct)
 	return !readable || charging || pct > UPDATE_BATTERY_MIN_PCT;
 }
 
+long long update_room_needed(long long zip_size)
+{
+	/* 2.4.0-h700: an 11 MB zip, 44 MB unpacked */
+	return zip_size + zip_size * 5 + (16LL << 20);
+}
+
 bool update_bg_due(update_bg *bg, bool wifi, bool slot_free)
 {
 	if (wifi && !bg->wifi) bg->armed = true;     /* Wi-Fi just joined */
@@ -411,14 +438,11 @@ bool update_offer(const char *file, const char *version, const char *size,
 {
 	update_release r;
 	char want[96];
-	long part[4];
-	int  parts;
 	char *end;
 
 	memset(&r, 0, sizeof r);
 	if (!device_ok(device)) { say(why, whyn, "no device name"); return false; }
-	if (!version || strlen(version) >= sizeof r.version ||
-	    !version_parts(version, part, &parts)) {
+	if (!version || strlen(version) >= sizeof r.version || !version_ours(version)) {
 		say(why, whyn, "not a version");
 		return false;
 	}
@@ -426,9 +450,9 @@ bool update_offer(const char *file, const char *version, const char *size,
 		say(why, whyn, "not newer than this device's");
 		return false;
 	}
-	snprintf(want, sizeof want, "TortOS-v%s-%s.img.xz", version, device);
+	snprintf(want, sizeof want, "TortOSXX-%s.zip", version);
 	if (!file || strcmp(file, want)) {
-		say(why, whyn, "not this device's image");
+		say(why, whyn, "not this release's zip");
 		return false;
 	}
 	if (!size || !*size || !isdigit((unsigned char)*size)) {
@@ -437,7 +461,7 @@ bool update_offer(const char *file, const char *version, const char *size,
 	}
 	r.size = strtoll(size, &end, 10);
 	if (*end || r.size <= 0 || r.size > IMAGE_MAX) {
-		say(why, whyn, "not an image's size");
+		say(why, whyn, "not a zip's size");
 		return false;
 	}
 	if (!sha256 || !is_sha256(sha256)) { say(why, whyn, "no SHA-256"); return false; }

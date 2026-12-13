@@ -459,7 +459,7 @@ bool db_write_boot_env(void)
 	n = snprintf(body, sizeof body,
 	             "# Written by TortOS from the settings database. Derived, not\n"
 	             "# authoritative: delete it and the next settings change\n"
-	             "# rewrites it. Sourced by launch.sh before tortos.elf runs.\n"
+	             "# rewrites it. Sourced by launch.sh before tortosxx.elf runs.\n"
 	             "WIFI='%d'\n"
 	             "BLUETOOTH='%d'\n",
 	             db_get_int(g_dev, "wifi", 0) ? 1 : 0,
