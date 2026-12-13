@@ -8,7 +8,7 @@
 #include "httpd.h"
 #include "update.h"
 
-/* Over The Hare: the routes, the PIN, and the file operations.
+/* Over the Air: the routes, the PIN, and the file operations.
  *
  * httpd.c moves bytes and knows nothing about what they mean. xfer.c decides
  * what a path is allowed to be. This is the part in between: what a URL does,
@@ -94,7 +94,7 @@ void hare_set_albums(char *(*wanted)(size_t *len, char *why, size_t wn),
                      char *(*pick)(int id, const char *json, size_t n,
                                    size_t *len, char *why, size_t wn));
 
-/* Which page in res/web "/" serves: index.html, Over The Hare's, or
+/* Which page in res/web "/" serves: index.html, Over the Air's, or
  * wire.html, the same page named Down To The Wire (mk/payload.sh), while the
  * files go over the USB cable. NULL is index.html. */
 void hare_set_page(const char *page);

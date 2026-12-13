@@ -7,7 +7,7 @@
 
 /* The logs, packed to send to whoever is helping: every boot's tortos.log, an
  * about.txt the caller writes, gzipped into one tar by the device's own tar.
- * Over The Hare's Download logs button is the one caller.
+ * Over the Air's Download logs button is the one caller.
  *
  * MASKED ON THE WAY OUT, never on the card. A log names the Wi-Fi network,
  * the headset, and the RetroAchievements and ScreenScraper accounts - nothing

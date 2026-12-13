@@ -202,6 +202,8 @@ const char *plat_resident_last_preview(void);
  * retro_load_game and setting one afterwards does nothing until next launch. */
 int         plat_coreopt_count(const char *tag);
 const char *plat_coreopt(const char *tag, int i);
+/* After a coreopt. key changed in the library database: read it again. */
+void        plat_coreopt_reload(void);
 /* The turbo map for this system, or NULL. */
 const char *plat_turbo_map(const char *tag);
 

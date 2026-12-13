@@ -62,7 +62,7 @@ bool xfer_resolve(const char *url_path, char *out, size_t outn);
  * enforced by the server rather than trusted to the page:
  *
  *   NO     a root itself, even empty: TortOS's own folders, and the ones
- *          Over The Hare recreates when it starts anyway
+ *          Over the Air recreates when it starts anyway
  *   EMPTY  only once it is empty: a console's folder under ROMs, so one click
  *          cannot take every game for a system; a console's save states; and
  *          anything in BIOS or Saves, which are flat by design

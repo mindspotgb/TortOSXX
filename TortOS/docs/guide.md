@@ -17,7 +17,7 @@ an exFAT partition, and puts TortOS on it. That is where games, music, saves
 and settings go, and the part a computer opens.
 
 A card with nothing on it yet opens on a welcome rather than an empty shelf.
-It offers Down To The Wire and Over The Hare, the two ways to put games and
+It offers Down To The Wire and Over the Air, the two ways to put games and
 music on the card without taking it out, each ready once it can work: a
 computer on the USB cable, or Wi-Fi joined. A Pixel 2 without a Wi-Fi adapter
 offers only the cable. It goes once the shelf has something on it.
@@ -129,7 +129,7 @@ installer's **Update** puts the system back with everything else kept.
 | **MENU** (on the systems row) | the TortOS menu - settings that are about the firmware |
 | **MENU** (inside a system) | that system's menu, below |
 | **MENU** (in `Cubic`) | always the TortOS menu; B is the system's |
-| **MENU** (in game) | the in-game menu: Continue, Save, Load, Display, Cheevos, Reset, Quit. It opens when you let go, so MENU can be held for fast forward |
+| **MENU** (in game) | the in-game menu: Continue, Save, Load, Display, Filter, Bezel, Color Correction (GBA games only), Achievements, Muse, Reset, Quit. It opens when you let go, so MENU can be held for fast forward |
 | **MENU+R1** (in game) | fast forward: 2x, 3x, 4x, then back to normal |
 | **MENU** (inside any menu) | closes the whole menu, however deep in it you are. B goes back one screen |
 | **SELECT** | Muse, the music player, from anywhere but a running game - the in-game menu included. Again to close it |
@@ -177,7 +177,7 @@ than any one console:
 | **Bluetooth** | the connected headset, or `not connected` - pair, connect and forget |
 | **Audio Output** | `Auto` or `Speaker`, and where Auto landed - see **Audio** below |
 | **Audio Channels** | `stereo`, `mono`, `mono left` or `mono right` - see **Audio** below |
-| **Over The Hare** | the file server; needs Wi-Fi and says so when there is none. While a computer is on the USB cable it is **Down To The Wire** instead, always at `10.55.0.2` on the Brick and `10.42.0.1` on the Pixel 2 |
+| **Over the Air** | the file server; needs Wi-Fi and says so when there is none. While a computer is on the USB cable it is **Down To The Wire** instead, always at `10.55.0.2` on the Brick and `10.42.0.1` on the Pixel 2 |
 | **Date & Time** | the clock and the time zone, set with left and right - see below |
 | **Auto Off** | how long without a button before the device powers itself down |
 | **UI Theme** | `Plain Jane` or `Fancy Pants` - which art the shelves wear |
@@ -191,7 +191,7 @@ than any one console:
 
 On the Pixel 2, which has no radio of its own, the rows that need Wi-Fi are
 there only while a USB Wi-Fi adapter is plugged in: Wi-Fi, Box Art, Cheevos,
-ScreenScraper, System Update and Over The Hare here (Down To The Wire stays,
+ScreenScraper, System Update and Over the Air here (Down To The Wire stays,
 with a computer on the cable, and updates TortOS too), Box Art in a console's
 menu, and Album Art in Muse's. Bluetooth is never there.
 
@@ -204,7 +204,7 @@ take the time from, so set it there once. Games with a clock of their own in
 the cartridge run on the zone chosen here, and a change reaches the next game
 you start, with no restart.
 
-Over The Hare and Box Art need a network, and go quiet without one rather than
+Over the Air and Box Art need a network, and go quiet without one rather than
 disappearing - a row that vanishes teaches nobody why. Cheevos stays reachable
 either way, because signing in is the thing you go there to do, and Bluetooth
 and Play Time need no network at all.
@@ -253,7 +253,7 @@ fall back to name - a shelf that reshuffles itself when nothing has changed
 reads as broken even when the top of it is right.
 
 Rescan Folder is what makes a ROM that arrived after boot appear without a
-restart. Over The Hare already does it for you on the way out of the transfer
+restart. Over the Air already does it for you on the way out of the transfer
 screen; this is the same thing by hand, for a card written some other way.
 
 **In a game, X and Y are turbo A and turbo B** - hold one down and it presses
@@ -427,7 +427,7 @@ running game: the shelf, every menu, and the in-game menu, where the game
 waits paused underneath. The same button again closes it from any screen
 inside, and the music or the book keeps playing; the other button switches to
 the other. B goes back one screen: Now Playing to the album's tracks, the tracks
-to the shelf, and the shelf out of Muse. The exceptions are Over The Hare and a
+to the shelf, and the shelf out of Muse. The exceptions are Over the Air and a
 Box Art fetch, which only keep working while they are on screen.
 
 Albums go in `Music/`, a folder per artist and one inside it per album:
@@ -439,7 +439,7 @@ clearly who that is
 podcast, a mix - stays an album of its own. Songs straight in `Music/`, in no
 folder at all, are moved into `Music/Singles/` the next time the shelf is
 read, a name already there getting " (2)", and Singles has a cover of its own
-at `Music/.media/Singles.png` until you replace it. Over The Hare
+at `Music/.media/Singles.png` until you replace it. Over the Air
 reaches `Music/` too, and albums sent that way are on the shelf when you leave
 its screen. MP3, M4A, M4B, MP4, AAC, FLAC, Ogg, Opus and WAV play. Tracks play in
 file-name order, and the number at the front of a file name is left off the
@@ -483,7 +483,7 @@ setting, which marks the text sentence by sentence and stores the audio as it
 is.
 
 **Tidy names** puts the names the shelf shows on the card itself. It is a
-button on Down To The Wire's and Over The Hare's page, in any folder inside
+button on Down To The Wire's and Over the Air's page, in any folder inside
 `Music/` or `Audiobooks/`. Dots and underscores between words become spaces,
 so `03.Used.To.Be.mp3` becomes `03 Used To Be.mp3`. A start every file in the
 folder shares and that ends in a dash, like `Artist - Album - ` in front of
@@ -628,7 +628,7 @@ Card art comes from, in order:
 
 **Adding a cover by hand.** Some games have no cover anywhere the fetch looks -
 fan translations, homebrew, a dump no catalog lists. Put one in yourself over
-Over The Hare: open `Roms/<system>/.media/` in its file browser and upload a
+Over the Air: open `Roms/<system>/.media/` in its file browser and upload a
 PNG named exactly like the ROM file, with `.png` in place of its extension -
 `Black Castle.gb` wants `Black Castle.png`. Box Art never overwrites a cover
 that is already there, and Replace only swaps yours out when ScreenScraper or
@@ -636,7 +636,7 @@ libretro has a cover to put in its place. Keep it near 512 pixels on the long
 side: a cover you add is drawn as it is and never resized, so a 2000-pixel scan
 is decoded at full size whenever its card comes into view.
 
-A whole set of covers can go at once, over Down To The Wire or Over The Hare:
+A whole set of covers can go at once, over Down To The Wire or Over the Air:
 drag the `.media` folder itself onto the console's folder (Finder shows it
 after Cmd-Shift-.). In Safari, a console's folder dragged whole arrives
 without its covers, since Safari leaves names beginning with a dot out of a

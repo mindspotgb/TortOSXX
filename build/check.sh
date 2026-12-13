@@ -18,5 +18,5 @@ for f in tortosxx.elf diatom muse backlight cores/*.so lib/*; do
 	fi
 done
 echo "== version in tortosxx.elf: $(aarch64-linux-gnu-strings tortosxx.elf | grep 'TortOSXX/[0-9]' | head -1)"
-aarch64-linux-gnu-strings tortosxx.elf | grep -q 'TortOSXX/2.5.0-h700' || { echo "** tortosxx.elf is not 2.5.0-h700"; fail=1; }
+aarch64-linux-gnu-strings tortosxx.elf | grep -q 'TortOSXX/2.5.1-h700' || { echo "** tortosxx.elf is not 2.5.1-h700"; fail=1; }
 exit $fail

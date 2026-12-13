@@ -101,7 +101,7 @@ int gi_rows(menu_row *out, const game_info *gi, bool net);
 /* ---------- the in-game menu ---------------------------------------------- */
 
 typedef enum {
-	GM_CONTINUE, GM_SAVE, GM_LOAD, GM_DISPLAY, GM_FILTER, GM_BEZEL, GM_CHEEVOS, GM_MUSE, GM_RESET, GM_QUIT,
+	GM_CONTINUE, GM_SAVE, GM_LOAD, GM_DISPLAY, GM_FILTER, GM_BEZEL, GM_COLOR, GM_CHEEVOS, GM_MUSE, GM_RESET, GM_QUIT,
 	GM_ROWS
 } gm_row;
 
@@ -111,14 +111,20 @@ typedef struct {
 	const char *dfx;      /* the filter's label */
 	const char *bezel;    /* On / Off / no file */
 	bool        has_bezel;
+	/* mGBA's color correction, for GBA games only: the row is left out
+	 * everywhere else. */
+	bool        has_color;
+	const char *color;    /* On / Off */
 	int         earned;
 	int         total;    /* 0: this game has no achievement set */
 } gm_ui;
 
 /* Where the Cheevos row's text lives; the caller owns it, because a row holds
- * a pointer rather than a copy. */
-typedef struct { char cheevos[24]; } gm_bufs;
+ * a pointer rather than a copy. `id` is which gm_row each shown row is, since
+ * a row that does not apply is left out and the ones after it move up. */
+typedef struct { char cheevos[24]; unsigned char id[GM_ROWS]; } gm_bufs;
 
+/* Returns how many rows were written; b->id maps each back to its gm_row. */
 int gm_rows(const gm_ui *u, menu_row *out, gm_bufs *b);
 
 #endif

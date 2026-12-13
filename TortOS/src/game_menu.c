@@ -89,15 +89,18 @@ int gi_rows(menu_row *out, const game_info *gi, bool net)
 int gm_rows(const gm_ui *u, menu_row *out, gm_bufs *b)
 {
 	static const char *label[GM_ROWS] = {
-		"Continue", "Save", "Load", "Display", "Filter", "Bezel", "Achievements", "Muse", "Reset", "Quit"
+		"Continue", "Save", "Load", "Display", "Filter", "Bezel", "Color Correction",
+		"Achievements", "Muse", "Reset", "Quit"
 	};
-	int i;
+	menu_row all[GM_ROWS];
+	int i, n = 0;
 
-	for (i = 0; i < GM_ROWS; i++) out[i] = (menu_row){ label[i], NULL, true };
-	out[GM_DISPLAY].value = u->dmode;
-	out[GM_FILTER].value  = u->dfx;
-	out[GM_BEZEL].value   = u->bezel;
-	out[GM_BEZEL].live    = u->has_bezel;
+	for (i = 0; i < GM_ROWS; i++) all[i] = (menu_row){ label[i], NULL, true };
+	all[GM_DISPLAY].value = u->dmode;
+	all[GM_FILTER].value  = u->dfx;
+	all[GM_BEZEL].value   = u->bezel;
+	all[GM_BEZEL].live    = u->has_bezel;
+	all[GM_COLOR].value   = u->color;
 
 	/* Most of a library has no set, and a row that says so plainly is better
 	 * than one that is missing: "none" answers the question the player opened
@@ -107,8 +110,14 @@ int gm_rows(const gm_ui *u, menu_row *out, gm_bufs *b)
 		snprintf(b->cheevos, sizeof b->cheevos, "%d / %d", u->earned, u->total);
 	else {
 		snprintf(b->cheevos, sizeof b->cheevos, "none");
-		out[GM_CHEEVOS].live = false;
+		all[GM_CHEEVOS].live = false;
 	}
-	out[GM_CHEEVOS].value = b->cheevos;
-	return GM_ROWS;
+	all[GM_CHEEVOS].value = b->cheevos;
+
+	for (i = 0; i < GM_ROWS; i++) {
+		if (i == GM_COLOR && !u->has_color) continue;
+		b->id[n]   = (unsigned char)i;
+		out[n++]   = all[i];
+	}
+	return n;
 }

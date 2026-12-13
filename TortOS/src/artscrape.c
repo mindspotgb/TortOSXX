@@ -454,7 +454,7 @@ static char    g_romdir[LIB_PATH];
  *
  * So the direct request goes first and the catalog is the fallback. A first
  * run over an empty library costs the same as before plus a handful of 404s.
- * Adding a few games - the ordinary case, and the one Over The Hare makes
+ * Adding a few games - the ordinary case, and the one Over the Air makes
  * ordinary - usually costs no index at all. */
 static long g_steam_id;
 static bool g_steam_hdr;

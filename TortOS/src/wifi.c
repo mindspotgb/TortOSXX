@@ -420,7 +420,7 @@ wifi_state wifi_status(char *ssid, int ssid_cap, char *ip, int ip_cap)
 	 * wpa_supplicant rejoins a saved network on its own at startup, so the
 	 * state reaches COMPLETED with no lease, no route and no udhcpc ever
 	 * having run - and reporting that as CONNECTED put the SSID in the menu
-	 * and lit up every row that needs the network. Over The Hare then opened
+	 * and lit up every row that needs the network. Over the Air then opened
 	 * and said "Wi-Fi went away", which is the one thing that had not
 	 * happened. An association with no address is still connecting.
 	 *

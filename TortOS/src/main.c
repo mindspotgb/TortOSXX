@@ -151,12 +151,37 @@ static const struct { const char *name, *label; } DMODES[] = {
 	{ "stretch",          "Stretch"      },
 	{ "aspect",           "Aspect"       },
 	{ "integer",          "Integer"      },
-	{ "integer-vertical", "Integer tall" },
-	{ "overscale",        "Overscale"    },
-	{ "fill",             "Fill"         },
-	{ "native",           "Native 1:1"   },
+	{ "8-7",              "8:7"          },   /* square screens only */
 };
 #define DMODE_COUNT ((int)(sizeof DMODES / sizeof DMODES[0]))
+#define DMODE_8_7   (DMODE_COUNT - 1)
+/* Taken off the list, though Diatom still knows them: "fill" and "overscale",
+ * which cut part of the picture away, and "integer-vertical" and "native",
+ * which nobody picked on a handheld. A system saved on one plays at the first
+ * mode, Stretch, since its name is no longer found when loading. */
+
+/* 8:7 is offered only where the screen is square (the RG CubeXX): on a 4:3
+ * or wider screen it is just a smaller Aspect. */
+static bool dmode_offered(int k)
+{
+	int w = 0, h = 0;
+
+	if (k != DMODE_8_7) return true;
+	plat_screen_size(&w, &h);
+	return w > 0 && w == h;
+}
+
+/* The next mode in either direction, past any this screen does not offer. */
+static int dmode_step(int k, int d)
+{
+	int i;
+
+	for (i = 0; i < DMODE_COUNT; i++) {
+		k = (k + d + DMODE_COUNT) % DMODE_COUNT;
+		if (dmode_offered(k)) break;
+	}
+	return k;
+}
 
 /* Diatom's filters (H700 port): names are protocol strings. */
 static const struct { const char *name, *label; } DFX[] = {
@@ -217,7 +242,7 @@ static bool lock_allowed(void);
 static void muse_ask_lock(void);
 /* Muse's menu opens it, and the menu is up here. */
 static void album_art_screen(app *a);
-/* Same reason: Over The Hare is a screen up here and the scan is down there. */
+/* Same reason: Over the Air is a screen up here and the scan is down there. */
 static void rescan_all(app *a);
 /* And again: Play Time can send you to a game's shelf, which is the input
  * loop's job and lives with it. */
@@ -4584,7 +4609,7 @@ static void menu_draw_ex(app *a, const char *heading, const menu_row *rows,
 			 *
 			 * Both lines share one slot, so when a heading has two they move
 			 * together rather than taking turns resetting each other's clock -
-			 * the same lesson the value marquee learned on Over The Hare. */
+			 * the same lesson the value marquee learned on Over the Air. */
 			char h1[192], h2[192];
 			int hw = ui_text_width(fh, head1);
 			unsigned ph = mq_phase(MQ_HEAD, (int)strlen(head1), content_w);
@@ -4981,7 +5006,7 @@ static void menu_draw_ex(app *a, const char *heading, const menu_row *rows,
 					/* One slot for every long value on the screen, never one
 					 * per row: keyed per row, a screen of facts with two of
 					 * them reset the clock twice a frame and neither ever
-					 * moved. Over The Hare showed it 2026-09-14 - "Transferred"
+					 * moved. Over the Air showed it 2026-09-14 - "Transferred"
 					 * and "Now" both too long, and two captures a second apart
 					 * identical. Sharing the clock, they all move.
 					 *
@@ -5635,7 +5660,7 @@ static menu_result wifi_key(app *a, void *ctx, in_button key, int sel)
 	 * nothing.
 	 *
 	 * Forgetting the CONNECTED network is allowed, deliberately. Refusing would
-	 * be safer - it drops the device off the LAN, taking Over The Hare and ssh
+	 * be safer - it drops the device off the LAN, taking Over the Air and ssh
 	 * with it, and a handheld has no keyboard to climb back out with. But
 	 * wanting to forget the network you are on is reasonable, and the honest
 	 * place to say what it costs is the confirm. */
@@ -5878,7 +5903,7 @@ static void ss_signin_screen(app *a)
 	memset(&a->in, 0, sizeof a->in);
 }
 
-/* Over The Hare: the address, the PIN, and what is happening.
+/* Over the Air: the address, the PIN, and what is happening.
  *
  * The whole screen is a waiting room. It exists so somebody can read two
  * things off a handheld and type them into a laptop, and then watch enough to
@@ -5964,7 +5989,7 @@ void hare_preview(app *a, const char *addr, const char *pin, const char *who,
 	menu_draw(a, head, rows, n, -1, menu_std_width(a), MENU_ACCENT);
 }
 
-/* Download logs, from Over The Hare: see logpack.h. The names to hide are
+/* Download logs, from Over the Air: see logpack.h. The names to hide are
  * gathered here, at the moment of the download, because only the launcher
  * knows them - every saved network rather than just the one it is on, since
  * an older boot's log can name another; every paired headset; both account
@@ -6036,7 +6061,7 @@ static bool pack_logs(char *path, size_t pn, char *name, size_t nn)
 	return true;
 }
 
-/* A folder about to be deleted whole from Over The Hare, or a folder or file
+/* A folder about to be deleted whole from Over the Air, or a folder or file
  * about to be renamed there: if Muse is playing or paused on that file or on
  * one in that folder, stop Muse first. The shelf is rebuilt when the screen
  * closes, as for any change there; this is only so the player is not left
@@ -6205,7 +6230,7 @@ static char *album_pick(int id, const char *json, size_t n, size_t *len,
                         char *why, size_t wn);
 static void  xfer_after_write(const char *abs);
 
-/* Down To The Wire over the cable, or Over The Hare over Wi-Fi. MENU's row
+/* Down To The Wire over the cable, or Over the Air over Wi-Fi. MENU's row
  * goes by whether a computer is on the cable (xfer_screen); the welcome on an
  * empty card names both, so it says which. */
 /* An update the Down To The Wire page sent (#69): hare.c takes the image into
@@ -6557,7 +6582,7 @@ static void xfer_screen(app *a)
  * from the installer. A blank shelf is what a broken launcher looks like, so
  * instead of naming folders it offers the two ways files come over from a
  * computer, and opens either: Down To The Wire once a computer is on the
- * cable, Over The Hare once Wi-Fi is joined, with the Wi-Fi row beside it
+ * cable, Over the Air once Wi-Fi is joined, with the Wi-Fi row beside it
  * until then. A device with no Wi-Fi at all (a Pixel 2 without an adapter)
  * has only the cable. It goes when the shelf has anything on it, which
  * leaving either screen sees to: they rescan when files landed. */
@@ -6939,7 +6964,7 @@ static void art_screen(app *a, const char *only, const char *one,
 		if (a->in.quit_requested) { art_cancel(); a->running = false; return; }
 
 		/* A fetch in flight is not somebody in the room, so it does not hold
-		 * the idle clock the way a connected browser does in Over The Hare -
+		 * the idle clock the way a connected browser does in Over the Air -
 		 * there, a person was at the other end. Here the device is talking to
 		 * itself, and a library left scraping unattended on battery is
 		 * exactly what Auto Off is for. */
@@ -8683,7 +8708,7 @@ static menu_result sysmenu_key(app *a, void *ctx, in_button key, int sel)
 		if (d && sel == SM_DISPLAY) {
 			sysview *v = &a->view[a->sys_cursor];
 
-			v->dmode = (v->dmode + d + DMODE_COUNT) % DMODE_COUNT;
+			v->dmode = dmode_step(v->dmode, d);
 			display_save(a);
 			return MENU_STAY;
 		}
@@ -9219,7 +9244,7 @@ static void gm_cycle_display(app *a, int d)
 	 * by every game launched from there, whatever machine it came from. */
 	sysview *v = owner_view(a);
 
-	v->dmode = (v->dmode + d + DMODE_COUNT) % DMODE_COUNT;
+	v->dmode = dmode_step(v->dmode, d);
 	display_save(a);
 	send_display(a, (int)(v - a->view));
 	plat_resident_sync_rect(150);
@@ -9245,6 +9270,36 @@ static void gm_toggle_bezel(app *a)
 	send_display(a, (int)(v - a->view));
 }
 
+/* mGBA's Color Correction, which turns the GBA's colors down to what its
+ * dark, washed-out screen showed - the colors the games were drawn for. Kept
+ * as a core option for the GBA folder, so every launch hands it to Diatom
+ * with the rest, and sent at once too: mGBA reads it again on the next frame,
+ * so it is judged against the game it is changing. GBC games are left alone. */
+#define CC_KEY "coreopt.GBA.mgba_color_correction"
+
+static bool gm_is_gba(app *a)
+{
+	return !strcmp(a->sys.systems[owner_view(a) - a->view].tag, "GBA");
+}
+
+static bool gm_color_on(void)
+{
+	char v[16];
+
+	db_get_str(db_lib(), CC_KEY, v, sizeof v, "OFF");
+	return strcmp(v, "OFF") != 0;
+}
+
+static void gm_toggle_color(app *a)
+{
+	const char *v = gm_color_on() ? "OFF" : "GBA";
+
+	if (!gm_is_gba(a)) return;
+	db_set_str(db_lib(), CC_KEY, v);
+	plat_coreopt_reload();
+	plat_resident_line("SETOPT\tkey=mgba_color_correction\tvalue=%s", v);
+}
+
 /* What the in-game menu needs from the app, handed to gm_rows to become rows.
  * Same split as everywhere else. */
 static int gm_build(app *a, menu_row *out, gm_bufs *b)
@@ -9262,6 +9317,8 @@ static int gm_build(app *a, menu_row *out, gm_bufs *b)
 		u.has_bezel = bezel_png(a, (int)(ov - a->view), png, sizeof png);
 		u.bezel = !u.has_bezel ? "no file" : ov->bezel ? "On" : "Off";
 	}
+	u.has_color = gm_is_gba(a);
+	u.color     = gm_color_on() ? "On" : "Off";
 	u.earned = chv_earned();
 	u.total  = chv_count();
 	return gm_rows(&u, out, b);
@@ -11778,19 +11835,21 @@ static int gm_width(app *a)
 {
 	menu_row rows[GM_ROWS];
 	gm_bufs b;
-	int w = 0, k;
+	int w = 0, k, n;
 
-	gm_build(a, rows, &b);
+	/* Display and Filter come before the only row that can be left out, so
+	 * their places do not move. */
+	n = gm_build(a, rows, &b);
 	for (k = 0; k < DMODE_COUNT; k++) {
 		int mw;
 		rows[GM_DISPLAY].value = DMODES[k].label;
-		mw = menu_measure(rows, GM_ROWS, NULL);
+		mw = menu_measure(rows, n, NULL);
 		if (mw > w) w = mw;
 	}
 	for (k = 0; k < DFX_COUNT; k++) {
 		int mw;
 		rows[GM_FILTER].value = DFX[k].label;
-		mw = menu_measure(rows, GM_ROWS, NULL);
+		mw = menu_measure(rows, n, NULL);
 		if (mw > w) w = mw;
 	}
 	return w;
@@ -11849,9 +11908,12 @@ static menu_result gm_power(app *a, void *ctx)
 	return MENU_DONE;
 }
 
-static menu_result gm_key(app *a, void *ctx, in_button key, int sel)
+static menu_result gm_key(app *a, void *ctx, in_button key, int shown)
 {
 	gm_ctx *c = ctx;
+	/* The row's identity, not its place: Color Correction is only there for
+	 * GBA games, and the rows under it move up when it is not. */
+	int sel = shown >= 0 && shown < GM_ROWS ? c->bufs.id[shown] : GM_ROWS;
 
 	/* Applied to the running game at once, not on resume: the whole point of
 	 * this row being here rather than on the shelf is judging the mode against
@@ -11868,6 +11930,10 @@ static menu_result gm_key(app *a, void *ctx, in_button key, int sel)
 	}
 	if (sel == GM_BEZEL && (key == IN_LEFT || key == IN_RIGHT)) {
 		gm_toggle_bezel(a);
+		return MENU_STAY;
+	}
+	if (sel == GM_COLOR && (key == IN_LEFT || key == IN_RIGHT)) {
+		gm_toggle_color(a);
 		return MENU_STAY;
 	}
 	if (key != IN_ACCEPT) return MENU_STAY;
@@ -11917,6 +11983,9 @@ static menu_result gm_key(app *a, void *ctx, in_button key, int sel)
 		break;
 	case GM_BEZEL:
 		gm_toggle_bezel(a);
+		break;
+	case GM_COLOR:
+		gm_toggle_color(a);
 		break;
 	case GM_CHEEVOS:
 		cheevos_screen(a, c->bg, false);
@@ -13608,7 +13677,7 @@ static void scan_all(app *a)
 }
 
 /* Read the card again and rebuild every shelf, for when something outside the
- * launcher has changed what is on it - which today means Over The Hare.
+ * launcher has changed what is on it - which today means Over the Air.
  *
  * Drop and rebuild rather than patch, on the same reasoning drop_favorites
  * gives: the cases are "a game appeared", "a game went", "a system that was

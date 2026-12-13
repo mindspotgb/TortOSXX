@@ -952,6 +952,14 @@ static uint32_t *g_bezel;
 static uint8_t  *g_bz_ia;   /* 255 - alpha, per panel pixel */
 static bool      g_bezel_dirty;
 
+/* Pages the launcher may have drawn into while it had the display. Its menu
+ * renders into the same framebuffer, and a page keeps whatever was last
+ * written outside dst, so a game that does not fill the panel (720x720,
+ * 720x480) came back with pieces of the menu around it, different on each
+ * page, and flickered between them. Each is wiped the next time it is drawn
+ * into rather than all at once, so the page on screen is never touched. */
+static bool      g_page_stale[FB_PAGES];
+
 void diatom_port_present_stop(diatom_park park_mode)
 {
 	int front, park;
@@ -968,6 +976,11 @@ void diatom_port_present_stop(diatom_park park_mode)
 
 	if (!g_fb) return;
 	front = flip_drain();
+
+	{
+		int pg;
+		for (pg = 0; pg < FB_PAGES; pg++) g_page_stale[pg] = true;
+	}
 
 	was_presenting = g_presented;
 	g_presented = false;
@@ -1802,12 +1815,34 @@ static void clear_pages(void)
 				       g_bezel + yy * g_W, (size_t)g_W * 4);
 	}
 	g_bezel_dirty = false;
+	memset(g_page_stale, 0, sizeof g_page_stale);
 	if (g_rot) {
 		/* The panel too, all of it: a turned page covers it whole. */
 		uint32_t *q = (uint32_t *)g_fb;
 		for (i = 0; i < g_fb_size / sizeof *q; i++) q[i] = g_opaque;
 		for (pg = 0; pg < g_pages; pg++) page_commit(pg);
 	}
+}
+
+/* One page back to the state clear_pages leaves every page in: opaque black,
+ * or the bezel. For a page about to be drawn into, which nobody is scanning
+ * out; a turned panel gets the whole page through page_commit anyway. */
+static void clear_page(int pg)
+{
+	uint8_t *base = page_base(pg);
+	int yy, xx;
+
+	for (yy = 0; yy < g_H; yy++) {
+		uint32_t *row = (uint32_t *)(base + (size_t)yy * g_stride);
+		if (g_bezel)
+			memcpy(row, g_bezel + (size_t)yy * g_W, (size_t)g_W * 4);
+		else
+			for (xx = 0; xx < g_W; xx++) row[xx] = g_opaque;
+	}
+	g_page_stale[pg] = false;
+	g_osd_painted[pg] = false;
+	g_dot_painted[pg] = false;
+	memset(&g_ov_painted[pg], 0, sizeof g_ov_painted[pg]);
 }
 
 void diatom_port_present(const void *src, int w, int h, size_t pitch,
@@ -1882,6 +1917,7 @@ void diatom_port_present(const void *src, int w, int h, size_t pitch,
 	g_ov_live = g_ov && diatom_port_now_us() < g_ov_until;
 
 	if (g_pan_broken) {
+		if (g_page_stale[g_front]) clear_page(g_front);
 		blit(page_base(g_front), src, w, h, pitch, fmt, dst);
 		if (diatom_port_now_us() < g_osd_until) {
 			draw_gain_bar(page_base(g_front));
@@ -1919,6 +1955,7 @@ void diatom_port_present(const void *src, int w, int h, size_t pitch,
 
 	if (g_present_debug) t0 = diatom_port_now_us();
 
+	if (g_page_stale[page]) clear_page(page);
 	blit(page_base(page), src, w, h, pitch, fmt, dst);
 	/* Painted, or unpainted. A page keeps whatever was last written outside
 	 * dst, so the bar has to be taken off the same page it was put on - and

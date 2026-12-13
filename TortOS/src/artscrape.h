@@ -32,7 +32,7 @@
  *
  * The four it cannot match are fan translations - romhacks, absent from any
  * No-Intro-derived database under those names. No provider has them and they
- * want art supplied by hand, which is what Over The Hare is for.
+ * want art supplied by hand, which is what Over the Air is for.
  *
  * AND WHERE NO NAME MATCHES, THE CHECKSUM. A file can carry a name the catalog
  * no longer uses - an older No-Intro name, a GoodTools one - and then no name
@@ -125,7 +125,7 @@ int art_tag_score(const char *want, const char *cand);
 bool art_rom_crc(const char *dir, const char *stem, const char *exts,
                  uint32_t *crc);
 
-/* ---- for the web page's Box art (Over The Hare, Down To The Wire) -------
+/* ---- for the web page's Box art (Over the Air, Down To The Wire) -------
  *
  * The browser on the other end fetches libretro's covers itself, from their
  * GitHub mirror, which lets a page read it where thumbnails.libretro.com does

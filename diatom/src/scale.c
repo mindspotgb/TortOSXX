@@ -39,6 +39,12 @@ const diatom_display_mode_info diatom_modes[] = {
 	  "next whole factor up: uniform pixels, edges cropped" },
 	{ "native",    DIATOM_SCALE_NATIVE,
 	  "1:1, no scaling at all" },
+	/* Last, so the names before it keep their places. SNES and NES draw
+	 * 256 pixels across 224 or 240 lines with square pixels, which is 8:7;
+	 * the cores ask for the 4:3 a TV stretched that to. On a square screen
+	 * 8:7 is the bigger picture of the two and the one with square pixels. */
+	{ "8-7",       DIATOM_SCALE_8_7,
+	  "8:7, the SNES's own pixels, fits inside the panel" },
 };
 const int diatom_mode_count =
 	(int)(sizeof diatom_modes / sizeof diatom_modes[0]);
@@ -127,8 +133,10 @@ diatom_rect diatom_scale_rect(diatom_scale_mode mode, int src_w, int src_h,
 		if (f < 1) f = 1;
 		return centered(src_w * f, src_h * f, surf_w, surf_h);
 
+	case DIATOM_SCALE_8_7:
 	case DIATOM_SCALE_ASPECT_FIT:
-		a = target_aspect(src_w, src_h, aspect);
+		a = mode == DIATOM_SCALE_8_7 ? 8.0 / 7.0
+		                             : target_aspect(src_w, src_h, aspect);
 		if ((double)surf_w / a <= (double)surf_h)
 			return centered(surf_w, (int)((double)surf_w / a + 0.5),
 			               surf_w, surf_h);

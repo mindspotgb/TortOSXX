@@ -25,7 +25,7 @@ What TortOS already does, and does here too:
 - Muse, the music player, and Lore, the audiobook player.
 - RetroAchievements.
 - Box art.
-- Over The Hare: copying games and music from a browser over Wi-Fi.
+- Over the Air: copying games and music from a browser over Wi-Fi.
 - Bluetooth headphones.
 - Themes.
 
@@ -38,6 +38,10 @@ What this port adds for the H700 handhelds and BaseOS:
 - SNES on the current Snes9x by default, with Snes9x 2010 still available.
 - The filters at a full 60 fps.
 - Bezels for the handheld systems, and for the RG CubeXX's 720x720 screen.
+- An 8:7 display mode on the RG CubeXX's square screen: SNES and NES with
+  square pixels, bigger than Aspect.
+- Color Correction for Game Boy Advance games, in the in-game menu: the
+  colors as the GBA's own screen showed them.
 - Fast-forward with MENU + R1.
 - The left stick works as a d-pad.
 - Muse opens from the in-game menu.

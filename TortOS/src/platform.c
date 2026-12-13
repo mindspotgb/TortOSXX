@@ -96,6 +96,11 @@ static int coreopt_nth(const char *tag, int want, const char **out)
 	return 0;
 }
 
+void plat_coreopt_reload(void)
+{
+	ncoreopts = -1;
+}
+
 int plat_coreopt_count(const char *tag)
 {
 	int n = 0;

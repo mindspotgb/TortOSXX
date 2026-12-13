@@ -83,7 +83,7 @@ const char *P_CARD = "/mnt/SDCARD";
 const char *P_ROMS = "/mnt/SDCARD/Roms";
 const char *P_USERDATA = "/mnt/SDCARD/.userdata/h700";
 const char *P_SHARED = "/mnt/SDCARD/.userdata/shared";
-/* Over The Hare's page. On the card rather than in the binary so it can be
+/* Over the Air's page. On the card rather than in the binary so it can be
  * restyled with a text editor and a reload, which is the whole argument for
  * a file-transfer feature existing at all. */
 const char *P_WEB = "/mnt/SDCARD/TortOS/res/web";
@@ -1290,7 +1290,7 @@ bool plat_usb_audio_present(void)
 }
 
 /* Files over the USB cable while a computer has the Brick on it, Down To The
- * Wire as on the Pixel 2, and over Wi-Fi by Over The Hare otherwise. A
+ * Wire as on the Pixel 2, and over Wi-Fi by Over the Air otherwise. A
  * computer is one that has brought up the cable's network link (its carrier):
  * a charger powers the cable but never does. The controller's own state is no
  * use here, as it says "configured" from the first computer on, through

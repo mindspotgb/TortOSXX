@@ -280,7 +280,8 @@ typedef enum {
 	DIATOM_SCALE_INTEGER_OVER,   /* smallest whole factor that covers, cropped*/
 	DIATOM_SCALE_ASPECT_FIT,     /* fractional, shape kept, boxed             */
 	DIATOM_SCALE_ASPECT_FILL,    /* fractional, shape kept, cropped           */
-	DIATOM_SCALE_STRETCH         /* fills both axes, shape ignored            */
+	DIATOM_SCALE_STRETCH,        /* fills both axes, shape ignored            */
+	DIATOM_SCALE_8_7             /* 8:7 whatever the core asks, boxed         */
 } diatom_scale_mode;
 
 diatom_rect diatom_scale_rect(diatom_scale_mode mode, int src_w, int src_h,
